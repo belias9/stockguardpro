@@ -47,8 +47,11 @@ const receiptSchema = new mongoose.Schema({
         discount: { type: Number, default: 0, min: 0 },
         tax: { type: Number, default: 0, min: 0 },
         // Origin tracking
-        originWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', required: true },
-        originWarehouseName: { type: String, default: '' }
+        originWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
+        originWarehouseName: { type: String, default: '' },
+        originStore: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
+        originStoreName: { type: String, default: '' },
+        originLocationType: { type: String, enum: ['warehouse', 'store'], default: 'warehouse' }
     }],
 
     // ============ Financial summary ============
@@ -101,6 +104,8 @@ const receiptSchema = new mongoose.Schema({
     soldBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     soldByName: { type: String, required: true },
     storeLocation: { type: String, required: true },
+    store: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
+    stockDeducted: { type: Boolean, default: false },
 
     // ============ Withdrawal link ============
     withdrawalRequest: { type: mongoose.Schema.Types.ObjectId, ref: 'Withdrawal', default: null },
@@ -171,12 +176,9 @@ receiptSchema.index({ 'customer.phone': 1 });
 // ============================================================
 receiptSchema.pre('validate', function (next) {
     if (!this.receiptId) {
-        const date = new Date();
-        const ymd = date.getFullYear().toString().slice(-2) +
-                    String(date.getMonth() + 1).padStart(2, '0') +
-                    String(date.getDate()).padStart(2, '0');
-        const rand = Math.floor(1000 + Math.random() * 9000);
-        this.receiptId = `RCP-${ymd}-${rand}`;
+        // The route/service assigns a company-scoped sequential ID before save.
+        // Keep validation permissive for legacy imports.
+        this.receiptId = `RCP-${Date.now()}`;
     }
 
     // Calculate totals
@@ -190,7 +192,8 @@ receiptSchema.pre('validate', function (next) {
     // Security hash
     const payload = {
         receiptId: this.receiptId,
-        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, price: i.unitPrice })),
+        store: this.store,
+        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, price: i.unitPrice, warehouse: i.originWarehouse, store: i.originStore, locationType: i.originLocationType })),
         totalAmount: this.totalAmount,
         soldBy: this.soldBy,
         createdAt: this.createdAt
@@ -251,6 +254,7 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         soldBy: this.soldBy,
         soldByName: this.soldByName,
         storeLocation: this.storeLocation,
+        store: this.store,
         withdrawalRequest: this.withdrawalRequest,
         withdrawalStatus: this.withdrawalStatus,
         isInterBranch: this.isInterBranch,
@@ -283,6 +287,9 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         base.items = this.items.map(i => ({
             ...i.toObject(),
             originWarehouseName: i.originWarehouseName
+            ,originStoreName: i.originStoreName,
+            originStore: i.originStore,
+            originLocationType: i.originLocationType
         }));
     }
 

@@ -23,12 +23,31 @@
                 </div>
             </div>
             <div class="card mb-4">
+                <div class="card-header"><h3>Employee device passkeys</h3></div>
+                <div class="card-body"><p class="text-secondary">Employees enroll their own phone or computer from this page after signing in. Fingerprint or face checks stay on their device; the company can see enrollment status and revoke a lost device.</p><div id="employee-passkeys">${ui.loader()}</div></div>
+            </div>
+            <div class="card mb-4">
                 <div class="card-header"><h3>Today's Attendance</h3></div>
                 <div class="card-body"><div id="attendance-summary">${ui.loader()}</div></div>
             </div>`;
         await this.loadDeviceStatus();
         await this.loadEmployeesForDevice();
+        await this.loadEmployeePasskeys();
         await this.loadToday();
+    }
+
+    async loadEmployeePasskeys() {
+        try {
+            const res = await api.get('/attendance/passkeys/employees');
+            const el = document.getElementById('employee-passkeys'); if (!el) return;
+            el.innerHTML = (res.employees || []).map(employee => `<div class="p-3 mb-2 rounded" style="background:var(--bg-primary)"><strong>${utils.escapeHtml(`${employee.firstName} ${employee.lastName}`)}</strong> · ${utils.escapeHtml(employee.employeeId || '')} · ${utils.escapeHtml(employee.branch || '')}${employee.passkeys?.length ? employee.passkeys.map(k => `<div class="flex justify-between items-center mt-2"><span>Device passkey enrolled ${new Date(k.createdAt).toLocaleDateString()}${k.lastUsedAt ? ` · last used ${new Date(k.lastUsedAt).toLocaleDateString()}` : ''}</span><button class="btn btn-sm btn-danger" onclick="pageAttendance.revokeEmployeePasskey('${employee.id}','${encodeURIComponent(k.credentialId)}')">Revoke</button></div>`).join('') : '<div class="text-muted">No device passkey enrolled</div>'}</div>`).join('') || '<p>No active employees.</p>';
+        } catch (err) { const el = document.getElementById('employee-passkeys'); if (el) el.innerHTML = ui.errorState(err.message); }
+    }
+
+    async revokeEmployeePasskey(employeeId, credentialId) {
+        if (!confirm('Revoke this employee device passkey?')) return;
+        try { await api.delete(`/attendance/passkeys/employees/${employeeId}/${credentialId}`); ui.showToast('success', 'Passkey revoked', 'That device can no longer verify attendance or policy acknowledgments.'); await this.loadEmployeePasskeys(); }
+        catch (err) { ui.showToast('error', 'Could not revoke passkey', err.message); }
     }
 
     async loadDeviceStatus() {
@@ -102,19 +121,19 @@
                 <div class="card-header">
                     <h3><i class="fas fa-fingerprint"></i> My Attendance</h3>
                     <div class="flex gap-2">
-                        <button class="btn btn-secondary" id="passkey-enroll" onclick="pageAttendance.enrollPasskey()">Enroll phone passkey</button>
+                        <button class="btn btn-secondary" id="passkey-enroll" onclick="pageAttendance.enrollPasskey()">Enroll device passkey</button>
                         <button class="btn btn-primary" onclick="pageAttendance.showClockInModal()"><i class="fas fa-fingerprint"></i> Clock In</button>
                         <button class="btn btn-success" onclick="pageAttendance.showClockOutModal()"><i class="fas fa-sign-out-alt"></i> Clock Out</button>
                     </div>
                 </div>
-                <div class="card-body"><div id="emp-att-summary">${ui.loader()}</div></div>
+            <div class="card-body"><p class="text-secondary">Your device may verify with fingerprint, face unlock, or screen lock. StockGuardPro stores a passkey, not your biometric template.</p><div id="emp-att-summary">${ui.loader()}</div></div>
             </div>`;
         await this.loadPasskeyStatus();
         await this.loadEmployeeAttendance();
     }
 
     async loadPasskeyStatus() {
-        try { const res = await api.get('/attendance/passkeys/status'); const button = document.getElementById('passkey-enroll'); if (button) button.textContent = res.enrolled ? `Passkey enrolled (${res.count}) — add another` : 'Enroll phone passkey'; }
+        try { const res = await api.get('/attendance/passkeys/status'); const button = document.getElementById('passkey-enroll'); if (button) button.textContent = res.enrolled ? `Passkey enrolled (${res.count}) — add another` : 'Enroll device passkey'; }
         catch (err) { console.warn('Passkey status unavailable', err.message); }
     }
 

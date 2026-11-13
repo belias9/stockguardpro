@@ -1,7 +1,6 @@
 ﻿/**
  * Inventory Model
- * Stock for one item in ONE specific warehouse.
- * Same item code can exist in multiple warehouses with different quantities.
+ * Stock for one item in one independently managed store or warehouse.
  */
 const mongoose = require('mongoose');
 
@@ -101,9 +100,11 @@ const inventorySchema = new mongoose.Schema({
     warehouse: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Warehouse',
-        required: [true, 'Warehouse is required'],
+        default: null,
         index: true
     },
+    store: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
+    locationType: { type: String, enum: ['warehouse', 'store'], default: 'warehouse', required: true, index: true },
 
     // ============ Identity ============
     itemCode: {
@@ -143,6 +144,11 @@ const inventorySchema = new mongoose.Schema({
         // Can be a default unit OR a custom unit defined by employer
         // Validation happens at service layer
     },
+
+    // Carton pricing is stored alongside the piece-based stock quantity.
+    // quantity remains the canonical stock quantity in the item's unit.
+    quantityPerCarton: { type: Number, default: null, min: 0.01 },
+    cartonPrice: { type: Number, default: null, min: 0 },
 
     // ============ Stock levels ============
     quantity: {
@@ -274,8 +280,10 @@ const inventorySchema = new mongoose.Schema({
 // ============================================================
 // Indexes
 // ============================================================
-// Unique: item code per warehouse
-inventorySchema.index({ warehouse: 1, itemCode: 1 }, { unique: true });
+// Location-specific identifiers. Existing warehouse rows remain covered;
+// Store records use a separate partial unique index.
+inventorySchema.index({ warehouse: 1, itemCode: 1 }, { unique: true, partialFilterExpression: { warehouse: { $type: 'objectId' } }, name: 'uniq_warehouse_itemcode' });
+inventorySchema.index({ store: 1, itemCode: 1 }, { unique: true, partialFilterExpression: { store: { $type: 'objectId' } }, name: 'uniq_store_itemcode' });
 
 // Unique: SKU per company â€” only when SKU is set
 inventorySchema.index(
@@ -311,20 +319,21 @@ inventorySchema.index(
 // Pre-validate: ensure branch matches warehouse.branch
 // ============================================================
 inventorySchema.pre('validate', async function (next) {
-    if (!this.warehouse || !this.branch) return next();
-
     try {
-        const Warehouse = mongoose.model('Warehouse');
-        const warehouse = await Warehouse.findById(this.warehouse).select('branch company');
-
-        if (!warehouse) {
-            return next(new Error('Warehouse not found'));
-        }
-        if (warehouse.company.toString() !== this.company.toString()) {
-            return next(new Error('Warehouse does not belong to this company'));
-        }
-        if (warehouse.branch.toString() !== this.branch.toString()) {
-            return next(new Error('Branch does not match warehouse.branch'));
+        if (!this.branch || !this.company) return next(new Error('Inventory company and branch are required'));
+        if (this.locationType === 'store') {
+            if (!this.store || this.warehouse) return next(new Error('Store inventory must reference exactly one store'));
+            const Store = require('./Store');
+            const store = await Store.findById(this.store).select('branch company');
+            if (!store) return next(new Error('Store not found'));
+            if (store.company.toString() !== this.company.toString()) return next(new Error('Store does not belong to this company'));
+            if (store.branch.toString() !== this.branch.toString()) return next(new Error('Branch does not match store.branch'));
+        } else {
+            if (!this.warehouse || this.store) return next(new Error('Warehouse inventory must reference exactly one warehouse'));
+            const warehouse = await mongoose.model('Warehouse').findById(this.warehouse).select('branch company');
+            if (!warehouse) return next(new Error('Warehouse not found'));
+            if (warehouse.company.toString() !== this.company.toString()) return next(new Error('Warehouse does not belong to this company'));
+            if (warehouse.branch.toString() !== this.branch.toString()) return next(new Error('Branch does not match warehouse.branch'));
         }
         next();
     } catch (err) {
@@ -429,6 +438,8 @@ inventorySchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         description: this.description,
         category: this.category,
         unit: this.unit,
+        quantityPerCarton: this.quantityPerCarton,
+        cartonPrice: this.cartonPrice,
         quantity: this.isBlurry && !['employer', 'manager'].includes(viewerRole)
             ? null // hidden
             : this.quantity,
@@ -445,6 +456,8 @@ inventorySchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         isBlurry: this.isBlurry,
         branch: this.branch,
         warehouse: this.warehouse,
+        store: this.store,
+        locationType: this.locationType,
         createdAt: this.createdAt
     };
 

@@ -14,7 +14,7 @@
             if (auth.user.isPrimaryEmployer !== false) return true;
             const scopes = auth.user.employerPermissions || [];
             const required = {
-                dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', salary: 'workforce', 'employees-by-branch': 'people', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', customers: 'analytics', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', 'branch-detail': 'administration', governance: 'governance'
+                dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', salary: 'workforce', 'employees-by-branch': 'people', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', customers: 'analytics', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', 'branch-detail': 'administration', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
             };
             return scopes.includes(required[page]);
         }

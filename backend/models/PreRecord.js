@@ -4,7 +4,7 @@
  */
 const mongoose = require('mongoose');
 
-const STATUS = ['pending', 'confirmed', 'rejected', 'cancelled'];
+const STATUS = ['pending', 'confirming', 'confirmed', 'rejected', 'cancelled'];
 
 const preRecordSchema = new mongoose.Schema({
     // ============ Tenant ============
@@ -28,10 +28,13 @@ const preRecordSchema = new mongoose.Schema({
         category: { type: String, required: true },
         unit: { type: String, required: true },
         quantity: { type: Number, required: true, min: 0.01 },
+        cartons: { type: Number, default: null, min: 0.01 },
+        quantityPerCarton: { type: Number, default: null, min: 0.01 },
+        cartonPrice: { type: Number, default: null, min: 0 },
         unitCost: { type: Number, required: true, min: 0 },
         sellingPrice: { type: Number, default: 0, min: 0 },
         totalCost: { type: Number, required: true, min: 0 },
-        // Image attaches to LAST item only
+        // Product images are captured by warehouse personnel during confirmation.
         imageUrl: { type: String, default: null }
     }],
     totalItems: { type: Number, default: 0 },
@@ -97,14 +100,6 @@ preRecordSchema.pre('validate', function (next) {
     this.totalItems = this.items.reduce((s, i) => s + (i.quantity || 0), 0);
     this.totalCost = this.items.reduce((s, i) => s + (i.totalCost || 0), 0);
 
-    // Validate: last item must have image
-    if (this.items.length > 0) {
-        const lastItem = this.items[this.items.length - 1];
-        if (!lastItem.imageUrl && !this.receiptImageUrl) {
-            return next(new Error('Last item must have an image OR receiptImageUrl must be set'));
-        }
-    }
-
     this.updatedAt = Date.now();
     next();
 });
@@ -154,6 +149,9 @@ preRecordSchema.methods.toPublicJSON = function (viewerRole = 'shop_buyer') {
             category: i.category,
             unit: i.unit,
             quantity: i.quantity,
+            cartons: i.cartons,
+            quantityPerCarton: i.quantityPerCarton,
+            cartonPrice: i.cartonPrice,
             sellingPrice: i.sellingPrice,
             totalCost: i.totalCost,
             imageUrl: i.imageUrl

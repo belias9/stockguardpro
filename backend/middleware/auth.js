@@ -44,20 +44,26 @@ const protect = async (req, res, next) => {
             return res.status(403).json({ success: false, error: 'Account deactivated' });
         }
 
+        const Company = require('../models/company');
+        const company = await Company.findById(user.company).select('isActive primaryEmployer');
+        if (!company || !company.isActive) {
+            return res.status(403).json({ success: false, error: 'Company platform access is suspended' });
+        }
+
         req.user = user;
+        req.company = company;
         if (user.role === 'employee') {
             const Policy = require('../models/CompanyPolicy');
             const requiredPolicies = await Policy.find({ company: user.company, active: true, requiresAcknowledgment: true }).select('version acknowledgments.employee acknowledgments.version');
             const pendingAcknowledgment = requiredPolicies.some(p => !p.acknowledgments.some(a => String(a.employee) === String(user._id) && a.version === p.version));
             const inPoliciesRoute = (req.baseUrl || '').startsWith('/api/policies');
-            if (pendingAcknowledgment && !inPoliciesRoute) return res.status(428).json({ success: false, error: 'Read and acknowledge current company policies before using the system', requiresPolicyAcknowledgment: true });
+            const canEnrollPasskey = (req.baseUrl || '').startsWith('/api/attendance') && /^\/passkeys\/register\/(options|verify)$/.test(req.path);
+            if (pendingAcknowledgment && !inPoliciesRoute && !canEnrollPasskey) return res.status(428).json({ success: false, error: 'Read and acknowledge current company policies before using the system', requiresPolicyAcknowledgment: true });
             req.user.mustAcknowledgePolicies = pendingAcknowledgment;
         }
         // The oldest registered employer is treated as company owner for legacy
         // tenants. Other employers receive only explicitly delegated scopes.
         if (user.role === 'employer') {
-            const Company = require('../models/company');
-            const company = await Company.findById(user.company).select('primaryEmployer');
             if (company) {
                 if (!company.primaryEmployer) {
                     const owner = await User.findOne({ company: user.company, role: 'employer', isActive: true }).sort({ createdAt: 1, _id: 1 }).select('_id');
@@ -71,7 +77,7 @@ const protect = async (req, res, next) => {
                         ['/api/users', 'people'], ['/api/attendance', 'workforce'], ['/api/salary', 'workforce'],
                         ['/api/inventory', 'inventory'], ['/api/receipts', 'operations'], ['/api/withdrawals', 'operations'], ['/api/cashier', 'operations'], ['/api/pre-records', 'operations'],
                         ['/api/communication', 'communications'], ['/api/whatsapp', 'communications'],
-                        ['/api/company', 'administration'], ['/api/branches', 'administration'], ['/api/warehouses', 'administration'], ['/api/devices', 'administration'], ['/api/policies', 'administration'], ['/api/end-of-day', 'analytics']
+                        ['/api/company', 'administration'], ['/api/branches', 'administration'], ['/api/warehouses', 'administration'], ['/api/stores', 'administration'], ['/api/devices', 'administration'], ['/api/policies', 'administration'], ['/api/end-of-day', 'analytics']
                     ];
                     const requiredScope = scopeMap.find(([prefix]) => route.startsWith(prefix))?.[1] || 'governance';
                     if (!user.employerPermissions?.includes(requiredScope)) {
@@ -157,6 +163,15 @@ const authorizeTask = (...requirements) => (req, res, next) => {
     return res.status(403).json({ success: false, error: 'Employer has not granted this task permission' });
 };
 
+// Stock entry and pre-record confirmation are restricted to the designated
+// main stock employee. Employers retain company-owner access.
+const authorizeMainStock = (req, res, next) => {
+    if (!req.user) return res.status(401).json({ success: false, error: 'Not authenticated' });
+    if (req.user.role === 'employer' || (req.user.activeRoles?.includes('stock') && req.user.isMainStock)) return next();
+    logger.warn('[Auth] Main stock operation denied', { userId: req.user._id, path: req.path });
+    return res.status(403).json({ success: false, error: 'Only Main Stock Personnel or the employer can perform this operation' });
+};
+
 // ============================================================
 // authorizeBranch — branch context enforcement
 // Employer can switch (X-Branch-Id header) or see all.
@@ -206,4 +221,4 @@ const authorizeBranch = async (req, res, next) => {
     }
 };
 
-module.exports = { protect, authorize, authorizeFunction, authorizeTask, authorizeBranch };
+module.exports = { protect, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };

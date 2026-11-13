@@ -8,6 +8,11 @@
     <div class="top-bar-actions">
         <span id="sync-badge" class="sync-badge hidden"></span>
         <div id="branch-switcher-slot"></div>
+        <label class="text-sm" title="Language"><i class="fas fa-language"></i>
+            <select id="language-switcher" onchange="i18n.setLanguage(this.value)" aria-label="Language">
+                <option value="en">English</option><option value="fr">Français</option>
+            </select>
+        </label>
         <div class="company-badge">
             <i id="company-branding-icon" class="fas fa-building"></i>
             <img id="company-logo-display" class="company-logo-display hidden" alt="Company logo">

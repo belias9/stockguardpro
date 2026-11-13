@@ -18,7 +18,9 @@ const policySchema = new mongoose.Schema({
         acknowledgedAt: { type: Date, default: Date.now },
         ipAddress: { type: String, default: '' },
         userAgent: { type: String, default: '' },
-        version: { type: Number, required: true }
+        version: { type: Number, required: true },
+        method: { type: String, enum: ['account', 'passkey'], default: 'account' },
+        credentialId: { type: String, default: '', select: false }
     }]
 }, { timestamps: true });
 

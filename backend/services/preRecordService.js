@@ -6,10 +6,21 @@ const PreRecord = require('../models/PreRecord');
 const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const auditHelper = require('../utils/auditHelper');
+const { nextSequence, alphaCode, nextSequentialCode } = require('./sequenceService');
 
 function validImageReference(value) {
     return !value || ((typeof value === 'string') && value.length <= 1100000 &&
         (/^https:\/\//i.test(value) || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(value)));
+}
+
+function resolvePurchaseBranch(user, warehouse) {
+    const destinationBranch = warehouse?.branch;
+    if (!destinationBranch) throw Object.assign(new Error('The selected warehouse is not assigned to a branch'), { status: 400 });
+    if (user.role !== 'employer') {
+        if (!user.branch) throw Object.assign(new Error('Your employee account must be assigned to a branch before recording purchases'), { status: 403 });
+        if (String(user.branch) !== String(destinationBranch)) throw Object.assign(new Error('You can only record purchases for a warehouse in your assigned branch'), { status: 403 });
+    }
+    return destinationBranch;
 }
 
 // ============================================================
@@ -91,8 +102,8 @@ async function createPreRecord(req, data) {
     if (!receiptImageUrl) {
         throw { status: 400, message: 'Receipt image is required' };
     }
-    if (!validImageReference(receiptImageUrl) || items.some(item => !validImageReference(item.imageUrl))) {
-        throw { status: 400, message: 'Images must be HTTPS links or JPEG/PNG/WebP files under 800 KB' };
+    if (!validImageReference(receiptImageUrl)) {
+        throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 800 KB' };
     }
 
     if (!warehouseId) {
@@ -106,35 +117,48 @@ async function createPreRecord(req, data) {
         isActive: true
     });
     if (!wh) throw { status: 404, message: 'Warehouse not found or inactive' };
+    const purchaseBranch = resolvePurchaseBranch(req.user, wh);
 
-    // Validate items + ensure last has image
-    const processedItems = items.map((item, idx) => {
-        if (!item.itemCode || !item.itemName) {
-            throw { status: 400, message: `Item ${idx + 1}: code and name required` };
-        }
-        if (!item.quantity || item.quantity <= 0) {
+    // Validate items. Product images are intentionally not accepted from buyers.
+    const processedItems = [];
+    for (const [idx, item] of items.entries()) {
+        if (!item.itemName) throw { status: 400, message: `Item ${idx + 1}: name required` };
+        const cartons = item.cartons !== undefined && item.cartons !== '' ? parseFloat(item.cartons) : null;
+        const quantityPerCarton = item.quantityPerCarton !== undefined && item.quantityPerCarton !== '' ? parseFloat(item.quantityPerCarton) : null;
+        const cartonPrice = item.cartonPrice !== undefined && item.cartonPrice !== '' ? parseFloat(item.cartonPrice) : null;
+        const rawQuantity = parseFloat(item.quantity);
+        const quantity = cartons ? cartons * quantityPerCarton : rawQuantity;
+        if (!quantity || quantity <= 0 || (cartons && (!quantityPerCarton || quantityPerCarton <= 0))) {
             throw { status: 400, message: `Item ${idx + 1}: quantity must be > 0` };
         }
-        if (item.unitCost === undefined || item.unitCost < 0) {
+        const unitCost = cartons ? (cartonPrice === null || cartonPrice < 0 ? NaN : cartonPrice / quantityPerCarton) : parseFloat(item.unitCost);
+        if (!Number.isFinite(unitCost) || unitCost < 0) {
             throw { status: 400, message: `Item ${idx + 1}: unit cost required` };
         }
-
-        return {
-            itemCode: item.itemCode.toUpperCase(),
+        const initial = String(item.itemName).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
+        const itemCode = String(item.itemCode || `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`).toUpperCase();
+        if (processedItems.some(existing => existing.itemCode === itemCode)) throw { status: 400, message: `Item code '${itemCode}' appears more than once in this purchase` };
+        processedItems.push({
+            itemCode,
             itemName: item.itemName,
             category: item.category || 'other',
             unit: item.unit || 'pieces',
-            quantity: parseFloat(item.quantity),
-            unitCost: parseFloat(item.unitCost),
-            sellingPrice: parseFloat(item.sellingPrice) || 0,
-            totalCost: parseFloat(item.quantity) * parseFloat(item.unitCost),
-            imageUrl: item.imageUrl || null
-        };
-    });
+            quantity,
+            cartons: cartons || null,
+            quantityPerCarton: quantityPerCarton || null,
+            cartonPrice: cartonPrice === null ? null : cartonPrice,
+            unitCost,
+            // Buyers report purchase costs; the employer or manager sets selling prices.
+            sellingPrice: 0,
+            totalCost: quantity * unitCost,
+            imageUrl: null
+        });
+    }
 
     const preRecord = new PreRecord({
+        preRecordId: await nextSequentialCode(PreRecord, 'preRecordId', req.user.company, 'pre-record', 'PR', 5),
         company: req.user.company,
-        branch: req.user.branch,
+        branch: purchaseBranch,
         warehouse: wh._id,
         buyer: req.user._id,
         buyerName: `${req.user.firstName} ${req.user.lastName}`,
@@ -175,19 +199,45 @@ async function updatePreRecord(req, id, data) {
     }
 
     if (data.items && Array.isArray(data.items)) {
-        pr.items = data.items.map(item => ({
-            itemCode: item.itemCode.toUpperCase(),
-            itemName: item.itemName,
-            category: item.category || 'other',
-            unit: item.unit || 'pieces',
-            quantity: parseFloat(item.quantity),
-            unitCost: parseFloat(item.unitCost),
-            sellingPrice: parseFloat(item.sellingPrice) || 0,
-            totalCost: parseFloat(item.quantity) * parseFloat(item.unitCost),
-            imageUrl: item.imageUrl || null
-        }));
+        if (!data.items.length) throw { status: 400, message: 'At least one item required' };
+        const updatedItems = [];
+        for (const [idx, item] of data.items.entries()) {
+            if (!item.itemName) throw { status: 400, message: `Item ${idx + 1}: name required` };
+            const cartons = item.cartons !== undefined && item.cartons !== '' ? Number(item.cartons) : null;
+            const quantityPerCarton = item.quantityPerCarton !== undefined && item.quantityPerCarton !== '' ? Number(item.quantityPerCarton) : null;
+            const cartonPrice = item.cartonPrice !== undefined && item.cartonPrice !== '' ? Number(item.cartonPrice) : null;
+            const quantity = cartons !== null ? cartons * quantityPerCarton : Number(item.quantity);
+            const unitCost = cartons !== null ? cartonPrice / quantityPerCarton : Number(item.unitCost);
+            if (!Number.isFinite(quantity) || quantity <= 0 || (cartons !== null && (!Number.isFinite(cartons) || cartons <= 0 || !Number.isFinite(quantityPerCarton) || quantityPerCarton <= 0))) {
+                throw { status: 400, message: `Item ${idx + 1}: quantity must be greater than zero` };
+            }
+            if (!Number.isFinite(unitCost) || unitCost < 0 || (cartons !== null && (!Number.isFinite(cartonPrice) || cartonPrice < 0))) {
+                throw { status: 400, message: `Item ${idx + 1}: enter a valid purchase cost` };
+            }
+            const initial = String(item.itemName).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
+            const itemCode = String(item.itemCode || `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`).toUpperCase();
+            if (updatedItems.some(existing => existing.itemCode === itemCode)) throw { status: 400, message: `Item code '${itemCode}' appears more than once in this purchase` };
+            updatedItems.push({
+                itemCode,
+                itemName: item.itemName,
+                category: item.category || 'other',
+                unit: item.unit || 'pieces',
+                quantity,
+                cartons: cartons || null,
+                quantityPerCarton: quantityPerCarton || null,
+                cartonPrice,
+                unitCost,
+                sellingPrice: 0,
+                totalCost: quantity * unitCost,
+                imageUrl: null
+            });
+        }
+        pr.items = updatedItems;
     }
-    if (data.receiptImageUrl) pr.receiptImageUrl = data.receiptImageUrl;
+    if (data.receiptImageUrl) {
+        if (!validImageReference(data.receiptImageUrl)) throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 800 KB' };
+        pr.receiptImageUrl = data.receiptImageUrl;
+    }
     if (data.supplier) pr.supplier = data.supplier;
     if (data.notes !== undefined) pr.notes = data.notes;
     if (data.purchaseDate) pr.purchaseDate = new Date(data.purchaseDate);
@@ -208,12 +258,22 @@ async function updatePreRecord(req, id, data) {
 // ============================================================
 // Confirm (Stock only) — adds to inventory
 // ============================================================
-async function confirmPreRecord(req, id, notes) {
+async function confirmPreRecord(req, id, { notes = '', itemImages = [] } = {}) {
     const pr = await PreRecord.findOne({ _id: id, company: req.user.company });
     if (!pr) throw { status: 404, message: 'Pre-record not found' };
 
     if (pr.status !== 'pending') {
         throw { status: 400, message: `Cannot confirm: status is '${pr.status}'` };
+    }
+    if (!Array.isArray(itemImages)) throw { status: 400, message: 'Item images must be a list' };
+    if (itemImages.length > 8) throw { status: 400, message: 'At most eight item photos can be submitted per confirmation' };
+    const imageByIndex = new Map();
+    for (const image of itemImages) {
+        const index = Number(image?.index);
+        if (!Number.isInteger(index) || index < 0 || index >= pr.items.length || imageByIndex.has(index) || !image?.imageUrl || !validImageReference(image.imageUrl)) {
+            throw { status: 400, message: 'Each item photo must match an item and be a valid JPEG/PNG/WebP image under 800 KB' };
+        }
+        imageByIndex.set(index, image.imageUrl);
     }
 
     // Stock must be in same branch as warehouse
@@ -224,24 +284,33 @@ async function confirmPreRecord(req, id, notes) {
         }
     }
 
-    // Add each item to inventory
-    for (const item of pr.items) {
+    const claim = await PreRecord.findOneAndUpdate(
+        { _id: pr._id, company: req.user.company, status: 'pending' },
+        { $set: { status: 'confirming' } },
+        { new: true }
+    );
+    if (!claim) throw { status: 409, message: 'This purchase is already being confirmed or has been processed' };
+
+    try {
+    // Add each item to inventory. Movement references make retries safe.
+    for (const [index, item] of pr.items.entries()) {
+        const imageUrl = imageByIndex.get(index) || item.imageUrl || null;
         let inv = await Inventory.findOne({
             warehouse: pr.warehouse,
             itemCode: item.itemCode
         });
 
         if (inv) {
-            if (item.imageUrl && !inv.images?.length) inv.images = [item.imageUrl];
-            // Add to existing
-            inv.recordMovement({
-                type: 'in',
-                quantity: item.quantity,
-                reason: `Pre-record ${pr.preRecordId} confirmed`,
-                reference: pr.preRecordId,
-                performedBy: req.user._id,
-                performedByName: `${req.user.firstName} ${req.user.lastName}`
-            });
+            if (item.quantityPerCarton) inv.quantityPerCarton = item.quantityPerCarton;
+            if (item.cartonPrice !== null && item.cartonPrice !== undefined) inv.cartonPrice = item.cartonPrice;
+            if (imageUrl && !inv.images?.includes(imageUrl)) inv.images = [...(inv.images || []), imageUrl].slice(0, 5);
+            const alreadyAdded = inv.movements?.some(movement => movement.reference === pr.preRecordId && movement.type === 'in');
+            if (!alreadyAdded) {
+                const previousQuantity = inv.quantity;
+                const newQuantity = previousQuantity + item.quantity;
+                if (newQuantity > 0) inv.unitCost = ((previousQuantity * inv.unitCost) + (item.quantity * item.unitCost)) / newQuantity;
+                inv.recordMovement({ type: 'in', quantity: item.quantity, reason: `Pre-record ${pr.preRecordId} confirmed`, reference: pr.preRecordId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+            }
             await inv.save();
         } else {
             // Create new inventory entry
@@ -255,8 +324,10 @@ async function confirmPreRecord(req, id, notes) {
                 unit: item.unit,
                 quantity: 0,
                 unitCost: item.unitCost,
-                sellingPrice: item.sellingPrice || item.unitCost * 1.5,
-                images: item.imageUrl ? [item.imageUrl] : [],
+                sellingPrice: item.sellingPrice || 0,
+                quantityPerCarton: item.quantityPerCarton,
+                cartonPrice: item.cartonPrice,
+                images: imageUrl ? [imageUrl] : [],
                 createdBy: req.user._id
             });
             inv.recordMovement({
@@ -269,10 +340,15 @@ async function confirmPreRecord(req, id, notes) {
             });
             await inv.save();
         }
+        if (imageUrl) item.imageUrl = imageUrl;
     }
 
     pr.confirm(req.user, notes || '');
     await pr.save();
+    } catch (error) {
+        await PreRecord.findOneAndUpdate({ _id: pr._id, company: req.user.company, status: 'confirming' }, { $set: { status: 'pending' } }, { new: true });
+        throw error;
+    }
 
     await auditHelper.log(req, {
         action: 'PRE_RECORD_CONFIRM',
@@ -311,4 +387,15 @@ async function rejectPreRecord(req, id, reason) {
     return pr.toPublicJSON('shop_buyer');
 }
 
-module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord };
+async function releaseStaleConfirmations(maxAgeMs = 60 * 60 * 1000) {
+    const PreRecord = require('../models/PreRecord');
+    const cutoff = new Date(Date.now() - maxAgeMs);
+    const stale = await PreRecord.find({ status: 'confirming', updatedAt: { $lt: cutoff } }).limit(100);
+    for (const record of stale) {
+        record.status = 'pending';
+        await record.save();
+    }
+    return stale.length;
+}
+
+module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, releaseStaleConfirmations, resolvePurchaseBranch };

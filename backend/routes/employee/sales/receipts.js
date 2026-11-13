@@ -32,9 +32,15 @@ router.get('/', authorizeTask('receipts.create', 'sales', 'manager', 'cashier'),
 router.post('/', authorizeTask('receipts.create', 'sales', 'manager'), [
     body('items').isArray({ min: 1 }).withMessage('At least one item'),
     body('paymentMethod').isIn(['cash', 'card', 'bank_transfer', 'mobile_money', 'credit', 'mixed']),
+    body('storeId').optional().isMongoId(),
     body('storeLocation').notEmpty().withMessage('Store location required')
 ], validate, async (req, res, next) => {
     try { res.status(201).json({ success: true, receipt: await receiptService.createReceipt(req, req.body) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.get('/price-approvals', authorizeFunction('manager'), async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.listPriceApprovals(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
@@ -63,6 +69,11 @@ router.put('/:id/cancel', authorizeFunction('sales', 'manager'), [
 // PUT /price-approval/:approvalId/approve — Manager, Employer
 router.put('/price-approval/:approvalId/approve', authorizeFunction('manager'), async (req, res, next) => {
     try { res.json({ success: true, approval: await receiptService.approveBelowPrice(req, req.params.approvalId) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/price-approval/:approvalId/reject', authorizeFunction('manager'), [body('reason').trim().notEmpty().withMessage('Reason required')], validate, async (req, res, next) => {
+    try { res.json({ success: true, approval: await receiptService.rejectPriceApproval(req, req.params.approvalId, req.body.reason) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
@@ -103,7 +114,9 @@ router.get('/:id/print', protect, async (req, res, next) => {
         const logo = tpl.logoUrl || company.logo || '';
         const safeLogo = /^\/uploads\/logos\/[\w.-]+$/.test(logo) || /^https:\/\//i.test(logo) ? escapeHtml(logo) : '';
         
-        const html = `<!DOCTYPE html><html><head><title>${escapeHtml(receipt.receiptId)}</title>
+        const language = String(req.query.language || 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+        const labels = language === 'fr' ? { receipt: 'Reçu', date: 'Date', customer: 'Client', time: 'Heure', phone: 'Téléphone', store: 'Magasin', soldBy: 'Vendeur', payment: 'Paiement', description: 'Description', qty: 'Qté', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', discount: 'Remise', tax: 'Taxe', customerSignature: 'Signature du client', sellerSignature: 'Signature du vendeur', print: 'Imprimer le reçu', thanks: 'Merci pour votre achat !' } : { receipt: 'Receipt', date: 'Date', customer: 'Customer', time: 'Time', phone: 'Phone', store: 'Store', soldBy: 'Sold By', payment: 'Payment', description: 'Description', qty: 'Qty', unitPrice: 'Unit Price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', customerSignature: 'Customer Signature', sellerSignature: 'Seller Signature', print: 'Print Receipt', thanks: 'Thank you for your business!' };
+        const html = `<!DOCTYPE html><html lang="${language}"><head><title>${escapeHtml(receipt.receiptId)}</title>
         <style>
             body{font-family:Arial,sans-serif;max-width:480px;margin:20px auto;padding:20px;font-size:12px;color:#222}
             .header{text-align:center;border-bottom:2px solid #000;padding-bottom:12px;margin-bottom:12px}
@@ -133,14 +146,14 @@ router.get('/:id/print', protect, async (req, res, next) => {
         </div>
         
         <div class="meta">
-            <div class="meta-row"><span><strong>Receipt:</strong> ${escapeHtml(receipt.receiptId)}</span><span><strong>Date:</strong> ${new Date(receipt.createdAt).toLocaleDateString()}</span></div>
-            <div class="meta-row"><span><strong>Customer:</strong> ${escapeHtml(receipt.customer?.name || 'Walk-in')}</span><span><strong>Time:</strong> ${new Date(receipt.createdAt).toLocaleTimeString()}</span></div>
-            <div class="meta-row"><span><strong>Phone:</strong> ${escapeHtml(receipt.customer?.phone || '-')}</span><span><strong>Store:</strong> ${escapeHtml(receipt.storeLocation)}</span></div>
-            <div class="meta-row"><span><strong>Sold By:</strong> ${escapeHtml(receipt.soldByName)}</span><span><strong>Payment:</strong> ${escapeHtml((receipt.paymentMethod || '').toUpperCase())}</span></div>
+            <div class="meta-row"><span><strong>${labels.receipt}:</strong> ${escapeHtml(receipt.receiptId)}</span><span><strong>${labels.date}:</strong> ${new Date(receipt.createdAt).toLocaleDateString(language)}</span></div>
+            <div class="meta-row"><span><strong>${labels.customer}:</strong> ${escapeHtml(receipt.customer?.name || 'Walk-in')}</span><span><strong>${labels.time}:</strong> ${new Date(receipt.createdAt).toLocaleTimeString(language)}</span></div>
+            <div class="meta-row"><span><strong>${labels.phone}:</strong> ${escapeHtml(receipt.customer?.phone || '-')}</span><span><strong>${labels.store}:</strong> ${escapeHtml(receipt.storeLocation)}</span></div>
+            <div class="meta-row"><span><strong>${labels.soldBy}:</strong> ${escapeHtml(receipt.soldByName)}</span><span><strong>${labels.payment}:</strong> ${escapeHtml((receipt.paymentMethod || '').toUpperCase())}</span></div>
         </div>
         
         <table>
-            <thead><tr><th>Description</th><th style="text-align:center">Qty</th><th style="text-align:right">Unit Price</th><th style="text-align:right">Total</th></tr></thead>
+            <thead><tr><th>${labels.description}</th><th style="text-align:center">${labels.qty}</th><th style="text-align:right">${labels.unitPrice}</th><th style="text-align:right">${labels.total}</th></tr></thead>
             <tbody>
                 ${receipt.items.map(item => `
                     <tr>
@@ -154,26 +167,26 @@ router.get('/:id/print', protect, async (req, res, next) => {
         </table>
         
         <div class="totals">
-            <div class="total-row"><span>Subtotal:</span><span>${(receipt.subtotal || 0).toLocaleString()}</span></div>
-            ${tpl.showDiscount !== false && receipt.totalDiscount > 0 ? `<div class="total-row"><span>Discount:</span><span>-${(receipt.totalDiscount || 0).toLocaleString()}</span></div>` : ''}
-            ${tpl.showTax !== false ? `<div class="total-row"><span>Tax:</span><span>${(receipt.totalTax || 0).toLocaleString()}</span></div>` : ''}
+            <div class="total-row"><span>${labels.subtotal}:</span><span>${(receipt.subtotal || 0).toLocaleString()}</span></div>
+            ${tpl.showDiscount !== false && receipt.totalDiscount > 0 ? `<div class="total-row"><span>${labels.discount}:</span><span>-${(receipt.totalDiscount || 0).toLocaleString()}</span></div>` : ''}
+            ${tpl.showTax !== false ? `<div class="total-row"><span>${labels.tax}:</span><span>${(receipt.totalTax || 0).toLocaleString()}</span></div>` : ''}
             <div class="total-row grand-total"><span>TOTAL:</span><span>${(receipt.totalAmount || 0).toLocaleString()} XAF</span></div>
         </div>
         
         <div class="signatures">
             <div class="signature-box">
-                <div class="signature-line">Customer Signature</div>
+                <div class="signature-line">${labels.customerSignature}</div>
             </div>
             <div class="signature-box">
-                <div class="signature-line">Seller Signature</div>
+                <div class="signature-line">${labels.sellerSignature}</div>
             </div>
         </div>
         
         <div class="footer">
-            ${escapeHtml(tpl.footerText || 'Thank you for your business!')}
+            ${escapeHtml(tpl.footerText || labels.thanks)}
         </div>
         
-        <button class="no-print" onclick="window.print()" style="margin-top:20px;padding:10px 20px;width:100%;cursor:pointer;background:#2563eb;color:white;border:none;border-radius:4px">Print Receipt</button>
+        <button class="no-print" onclick="window.print()" style="margin-top:20px;padding:10px 20px;width:100%;cursor:pointer;background:#2563eb;color:white;border:none;border-radius:4px">${labels.print}</button>
         </body></html>`;
         res.send(html);
     } catch (err) { next(err); }

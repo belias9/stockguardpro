@@ -44,6 +44,8 @@ const userSchema = new mongoose.Schema({
         // null only for employers (company-wide)
         // required for employees (validated in pre-validate)
     },
+    // Warehouses this employee is responsible for (managers/stock personnel).
+    assignedWarehouses: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse' }],
 
     // ============ Identity ============
     firstName: {
@@ -175,7 +177,8 @@ const userSchema = new mongoose.Schema({
         lastUsedAt: { type: Date, default: null }
     }],
     passkeyChallenge: { type: String, select: false },
-    passkeyChallengePurpose: { type: String, enum: ['register', 'clock_in', 'clock_out', null], default: null, select: false },
+    passkeyChallengePurpose: { type: String, enum: ['register', 'clock_in', 'clock_out', 'policy_ack', null], default: null, select: false },
+    passkeyChallengeContext: { type: String, default: null, select: false },
     passkeyChallengeExpiresAt: { type: Date, select: false },
 
     // ============ Account status ============
@@ -467,6 +470,7 @@ userSchema.methods.toPublicJSON = function () {
         employerPermissions: this.employerPermissions,
         employeeId: this.employeeId,
         branch: this.branch,
+        assignedWarehouses: this.assignedWarehouses || [],
         company: this.company,
         isActive: this.isActive,
         accountClosed: this.accountClosed,

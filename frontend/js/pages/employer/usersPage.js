@@ -1,5 +1,5 @@
 ﻿class UsersPage {
-    constructor() { this.users = []; this.branches = []; }
+    constructor() { this.users = []; this.branches = []; this.warehouses = []; }
 
     async render(container) {
         container.innerHTML = `
@@ -10,8 +10,10 @@
                 </div>
                 <div class="card-body"><div id="users-table">${ui.loader()}</div></div>
             </div>`;
-        await Promise.all([this.loadBranches(), this.load()]);
+        await Promise.all([this.loadBranches(), this.loadWarehouses(), this.load()]);
     }
+
+    async loadWarehouses() { try { this.warehouses = (await warehousesApi.list({})).warehouses || []; } catch { this.warehouses = []; } }
 
     async loadBranches() {
         try { this.branches = (await branchesApi.list()).branches?.filter(b => b.isActive) || []; }
@@ -36,7 +38,7 @@
             { key: 'email', label: 'Email' },
             { key: 'role', label: 'Role' },
             { key: 'activeRoles', label: 'Functions', format: v => (v || []).join(', ') || '-' },
-            { key: 'isMainStock', label: 'Main', format: v => v ? '⭐' : '-' },
+            { key: 'isMainStock', label: 'Stock role', format: (v, row) => row.activeRoles?.includes('stock') ? (v ? 'Main Stock Personnel' : 'Stock Personnel') : '-' },
             { key: 'branch', label: 'Branch', format: v => v?.name || '-' }
         ];
         const actions = [
@@ -74,12 +76,15 @@
                     </div>
                 </div>
                 <div class="form-group">
-                    <label>Functions (select one or more)</label>
+                    <label>Employee functions (select one or more)</label>
+                    <small class="text-muted d-block mb-2">Stock Personnel can view stock. Main Stock Personnel are the designated branch operators allowed to confirm purchases, enter stock, and adjust quantities.</small>
                     <div class="flex flex-wrap gap-2">
                         ${fn.map(f => `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="uc-fn" value="${f}"> ${f.replace('_', ' ')}</label>`).join('')}
                     </div>
                 </div>
+                <div class="form-group"><label><input type="checkbox" id="uc-main-stock"> Designate as Main Stock Personnel</label><small class="text-muted d-block">Requires the stock function. Only one employee per branch is designated at a time.</small></div>
                 <div class="form-group"><label>Base Salary</label><input type="number" id="uc-salary" min="0" step="1" value="0"></div>
+                <div class="form-group"><label>Assigned Warehouses (manager / stock personnel)</label><div class="flex flex-wrap gap-2">${this.warehouses.map(w => `<label class="text-sm"><input type="checkbox" class="uc-wh" value="${w._id}"> ${w.name} (${w.code})</label>`).join('')}</div></div>
             </form>`;
         const footer = `
             <button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>
@@ -96,7 +101,9 @@
         const role = document.getElementById('uc-role').value;
         const branchId = document.getElementById('uc-branch').value;
         const roles = Array.from(document.querySelectorAll('.uc-fn:checked')).map(c => c.value);
+        const isMainStock = document.getElementById('uc-main-stock').checked;
         const salary = parseFloat(document.getElementById('uc-salary')?.value) || 0;
+        const warehouseIds = Array.from(document.querySelectorAll('.uc-wh:checked')).map(c => c.value);
 
         if (!firstName || !lastName || !email || !phone || !password) {
             ui.showToast('warning', 'Validation', 'Fill all required fields'); return;
@@ -104,13 +111,16 @@
         if (role === 'employee' && (!branchId || !roles.length)) {
             ui.showToast('warning', 'Validation', 'Employee needs branch + at least one role'); return;
         }
+        if (isMainStock && !roles.includes('stock')) { ui.showToast('warning', 'Stock function required', 'Select the stock function before designating Main Stock Personnel'); return; }
 
         try {
             await usersApi.create({
                 firstName, lastName, email, phone, password, role,
                 branchId: role === 'employee' ? branchId : undefined,
                 roles: role === 'employee' ? roles : undefined,
+                isMainStock: role === 'employee' && isMainStock,
                 baseSalary: salary
+                ,warehouseIds
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'User created'); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
@@ -129,7 +139,9 @@
                 <div class="form-group"><label>Last</label><input type="text" id="ue-last" value="${u.lastName}"></div>
             </div>
             <div class="form-group"><label>Phone</label><input type="tel" id="ue-phone" value="${u.phone || ''}"></div>
+            <div class="form-group"><label>Assigned Branch</label><select id="ue-branch">${this.branches.map(b => `<option value="${b._id}" ${(u.branch?._id || u.branch) === b._id ? 'selected' : ''}>${b.name} (${b.code})</option>`).join('')}</select></div>
             <div class="form-group"><label>Base Salary</label><input type="number" id="ue-salary" value="${u.baseSalary || 0}" min="0"></div>
+            <div class="form-group"><label>Assigned Warehouses (manager / stock personnel)</label><div class="flex flex-wrap gap-2">${this.warehouses.filter(w => !u.branch || !w.branch || (w.branch._id || w.branch) === (u.branch._id || u.branch)).map(w => `<label class="text-sm"><input type="checkbox" class="ue-wh" value="${w._id}" ${(u.assignedWarehouses || []).some(x => (x._id || x) === w._id) ? 'checked' : ''}> ${w.name} (${w.code})</label>`).join('')}</div></div>
 
             <h4 class="mt-3 mb-2">Assign / Remove Roles</h4>
             <p class="text-xs text-muted mb-2">Check to assign a function. Uncheck to remove.</p>
@@ -148,7 +160,8 @@
             </div>
 
             <div class="form-group mt-3">
-                <label><input type="checkbox" id="ue-main" ${u.isMainStock ? 'checked' : ''}> ⭐ Main Stock Personnel</label>
+                <label><input type="checkbox" id="ue-main" ${u.isMainStock ? 'checked' : ''}> Designate as Main Stock Personnel</label>
+                <small class="text-muted d-block">Main Stock Personnel can confirm purchases and change stock quantities. Other Stock Personnel can view stock only. One designation is kept per branch.</small>
             </div>`;
         const footer = `
             <button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>
@@ -166,14 +179,17 @@
     async save() {
         const roles = Array.from(document.querySelectorAll('.ue-assign:checked')).map(c => c.value);
         const active = Array.from(document.querySelectorAll('.ue-active:checked')).map(c => c.value);
+        const warehouseIds = Array.from(document.querySelectorAll('.ue-wh:checked')).map(c => c.value);
         const data = {
             firstName: document.getElementById('ue-first').value,
             lastName: document.getElementById('ue-last').value,
             phone: document.getElementById('ue-phone').value,
+            branchId: document.getElementById('ue-branch')?.value,
             baseSalary: parseFloat(document.getElementById('ue-salary').value) || 0,
             isMainStock: document.getElementById('ue-main').checked,
             roles: roles.length ? roles : ['none'],
             activeRoles: active
+            ,warehouseIds
         };
         try {
             await usersApi.update(this.editingId, data);

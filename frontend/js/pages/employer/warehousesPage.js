@@ -59,7 +59,7 @@ class WarehousesPage {
             <form id="wh-form">
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Name *</label><input type="text" id="wh-name" required></div>
-                    <div class="form-group"><label>Code *</label><input type="text" id="wh-code" required></div>
+                    <div class="form-group"><label>Code <span class="text-muted">(automatic)</span></label><input type="text" id="wh-code" placeholder="Generated from name; editable"></div>
                 </div>
                 <div class="form-group">
                     <label>Branch *</label>
@@ -89,7 +89,7 @@ class WarehousesPage {
             <form id="wh-form">
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Name *</label><input type="text" id="wh-name" value="${w.name}" required></div>
-                    <div class="form-group"><label>Code *</label><input type="text" id="wh-code" value="${w.code}" required></div>
+                    <div class="form-group"><label>Code</label><input type="text" id="wh-code" value="${w.code}"></div>
                 </div>
                 <div class="form-group">
                     <label>Branch</label>

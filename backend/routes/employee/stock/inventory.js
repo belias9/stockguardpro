@@ -5,9 +5,10 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, authorizeFunction, authorizeTask } = require('../../../middleware/auth');
+const { protect, authorizeFunction, authorizeTask, authorizeMainStock } = require('../../../middleware/auth');
 const inventoryService = require('../../../services/inventoryService');
 const Warehouse = require('../../../models/Warehouse');
+const Store = require('../../../models/Store');
 
 router.use(protect);
 
@@ -33,8 +34,20 @@ router.get('/low-stock', authorizeTask('inventory.adjust', 'stock', 'manager', '
 
 router.get('/options', authorizeFunction('stock', 'manager'), async (req, res, next) => {
     try {
-        const warehouses = await Warehouse.find({ company: req.user.company, branch: req.user.branch, isActive: true }).select('_id name code branch').sort({ name: 1 });
-        res.json({ success: true, warehouses });
+        const scope = { company: req.user.company, isActive: true };
+        if (req.user.role !== 'employer') scope.branch = req.user.branch;
+        const warehouses = await Warehouse.find(scope).select('_id name code branch').sort({ name: 1 });
+        const stores = await Store.find(scope).select('_id name code branch').sort({ name: 1 });
+        res.json({ success: true, warehouses, stores });
+    } catch (err) { next(err); }
+});
+
+router.get('/store-options', authorizeTask('receipts.create', 'sales', 'manager'), async (req, res, next) => {
+    try {
+        const scope = { company: req.user.company, isActive: true };
+        if (req.user.role !== 'employer') scope.branch = req.user.branch;
+        const stores = await Store.find(scope).select('_id name code branch').sort({ name: 1 });
+        res.json({ success: true, stores });
     } catch (err) { next(err); }
 });
 
@@ -45,26 +58,27 @@ router.get('/:id', authorizeTask('inventory.adjust', 'stock', 'manager', 'sales'
 });
 
 // POST /api/inventory
-router.post('/', authorizeFunction('stock', 'manager'), [
-    body('warehouseId').notEmpty().withMessage('Warehouse required'),
-    body('itemCode').trim().notEmpty().withMessage('Item code required'),
+router.post('/', authorizeFunction('stock', 'manager'), authorizeMainStock, [
+    body('warehouseId').optional().isMongoId(),
+    body('storeId').optional().isMongoId(),
+    body('itemCode').optional().trim(),
     body('name').trim().notEmpty().withMessage('Name required'),
     body('category').trim().notEmpty().withMessage('Category required'),
     body('unit').trim().notEmpty().withMessage('Unit required'),
-    body('unitCost').isNumeric().withMessage('Unit cost must be numeric')
+    body('unitCost').optional().isNumeric().withMessage('Unit cost must be numeric')
 ], validate, async (req, res, next) => {
     try { res.status(201).json({ success: true, item: await inventoryService.createItem(req, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 // PUT /api/inventory/:id
-router.put('/:id', authorizeFunction('stock', 'manager'), async (req, res, next) => {
+router.put('/:id', authorizeFunction('stock', 'manager'), authorizeMainStock, async (req, res, next) => {
     try { res.json({ success: true, item: await inventoryService.updateItem(req, req.params.id, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 // POST /api/inventory/:id/adjust
-router.post('/:id/adjust', authorizeTask('inventory.adjust', 'stock', 'manager'), [
+router.post('/:id/adjust', authorizeTask('inventory.adjust', 'stock', 'manager'), authorizeMainStock, [
     body('adjustment').isNumeric().withMessage('Adjustment must be numeric'),
     body('reason').trim().notEmpty().withMessage('Reason required')
 ], validate, async (req, res, next) => {
@@ -73,7 +87,7 @@ router.post('/:id/adjust', authorizeTask('inventory.adjust', 'stock', 'manager')
 });
 
 // DELETE /api/inventory/:id
-router.delete('/:id', authorizeFunction('stock', 'manager'), async (req, res, next) => {
+router.delete('/:id', authorizeFunction('stock', 'manager'), authorizeMainStock, async (req, res, next) => {
     try { res.json({ success: true, ...(await inventoryService.deactivateItem(req, req.params.id)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });

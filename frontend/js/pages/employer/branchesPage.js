@@ -51,7 +51,7 @@ class BranchesPage {
             <form id="branch-form">
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Name *</label><input type="text" id="br-name" required></div>
-                    <div class="form-group"><label>Code *</label><input type="text" id="br-code" required placeholder="e.g. MAIN"></div>
+                    <div class="form-group"><label>Code <span class="text-muted">(automatic)</span></label><input type="text" id="br-code" placeholder="Generated from name; editable"></div>
                 </div>
                 <div class="grid-2 gap-3">
                     <div class="form-group">
@@ -85,7 +85,7 @@ class BranchesPage {
             <form id="branch-form">
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Name *</label><input type="text" id="br-name" value="${b.name}" required></div>
-                    <div class="form-group"><label>Code *</label><input type="text" id="br-code" value="${b.code}" required></div>
+                    <div class="form-group"><label>Code</label><input type="text" id="br-code" value="${b.code}"></div>
                 </div>
                 <div class="grid-2 gap-3">
                     <div class="form-group">

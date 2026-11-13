@@ -68,7 +68,7 @@ class ReportsPage {
             const structures = res.structures || [];
             const structuresHtml = structures.map(s => `
                 <div class="p-2 mb-2 rounded" style="background:var(--bg-primary);">
-                    <p class="text-sm font-semibold">${s.warehouse?.name || s.warehouse}</p>
+                <p class="text-sm font-semibold">${utils.escapeHtml(s.locationType === 'store' ? 'Store' : 'Warehouse')}: ${utils.escapeHtml(s.locationName || s.locationId || 'Unassigned')}</p>
                     <p class="text-xs">Items: ${s.itemCount} | Cost: ${ui.formatCurrency(s.stockValue)} | Profit: ${ui.formatCurrency(s.potentialProfit)}</p>
                 </div>
             `).join('') || '<p class="text-muted text-sm">No data</p>';

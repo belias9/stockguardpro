@@ -219,6 +219,7 @@ class StockGuardProApp {
         document.getElementById('sidebar-user-name').textContent = `${auth.user.firstName} ${auth.user.lastName}`;
         document.getElementById('sidebar-user-role').textContent = auth.user.role === 'employer' ? 'Employer' : (auth.user.activeRoles?.[0] || 'Employee');
         document.getElementById('company-name-display').textContent = auth.company.name;
+        i18n?.init();
         await this.refreshCompanyBranding();
 
         // 5. Render sidebar menu
@@ -305,6 +306,9 @@ class StockGuardProApp {
 
     // Employer pages
     router.register('branches', pageBranches);
+    router.register('stores', pageStores);
+    router.register('archive', pageArchive);
+    router.register('subscription', pageSubscription);
     router.register('warehouses', pageWarehouses);
     router.register('users', pageUsers);
     router.register('employees', pageUsers);  // alias

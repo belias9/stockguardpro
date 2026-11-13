@@ -19,9 +19,9 @@ class Router {
         const title = document.getElementById('page-title');
         const navItem = [...document.querySelectorAll('.nav-link')].find(link => link.dataset.page === pageName);
         const fallbackTitles = {
-            dashboard: 'Dashboard', 'end-of-day': 'End of Day Report', 'branch-detail': 'Branches & Warehouses',
+            dashboard: 'Dashboard', 'end-of-day': 'End of Day Report', 'branch-detail': 'Branches & Warehouses', stores: 'Stores',
             'employees-by-branch': 'Employees by Branch', 'browse-inventory': 'Browse Items', 'stock-ops': 'Stock Operations',
-            'manager-approvals': 'Manager Approvals', 'shop-buyer': 'Purchases', 'inventory-mode': 'Inventory Mode',
+            'manager-approvals': 'Manager Approvals', 'shop-buyer': 'Purchases', 'inventory-mode': 'Inventory Mode', 'archive': 'Historical Archive', 'subscription': 'Subscription',
             'low-stock': 'Low Stock'
         };
         const pageTitle = navItem?.textContent.trim() || fallbackTitles[pageName] || pageName.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');

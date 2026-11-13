@@ -39,7 +39,7 @@ Provider account creation, verification and billing are handled by those provide
 
 1. Install Node.js 22.3 or newer and MongoDB 6 or newer (or create a MongoDB Atlas cluster).
 2. From `backend`, install packages with `npm install`.
-3. Copy `.env.example` to `.env`; set a database URI and two different random secrets for `JWT_SECRET` and `JWT_REFRESH_SECRET` (at least 32 random characters each).
+3. Copy `.env.example` to `.env`; set a database URI and two different random secrets for `JWT_SECRET` and `JWT_REFRESH_SECRET` (at least 32 random characters each). Set a separate `PLATFORM_JWT_SECRET` for platform administration. Provision the first Super Admin only with `npm run provision:platform-admin`, then remove the bootstrap password variables. Super Admin is not a company employer account.
 4. Start MongoDB, then run `npm run dev` from `backend`.
 5. Serve `frontend/` from a local web server such as VS Code Live Server. The default local API and Socket.IO address is `http://localhost:5000`.
 6. Check `GET /api/health` and confirm a test company can sign in before connecting external services.

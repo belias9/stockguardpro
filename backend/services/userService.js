@@ -28,6 +28,7 @@ async function listUsers(req) {
 
     const users = await User.find(query)
         .populate('branch', 'name code')
+        .populate('assignedWarehouses', 'name code branch')
         .select('-password -fingerprintTemplate -faceTemplate')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -48,7 +49,8 @@ async function listUsers(req) {
 // ============================================================
 async function getUser(req, id) {
     const user = await User.findOne({ _id: id, company: req.user.company })
-        .populate('branch', 'name code type');
+        .populate('branch', 'name code type')
+        .populate('assignedWarehouses', 'name code branch');
 
     if (!user) throw { status: 404, message: 'User not found' };
 
@@ -61,7 +63,7 @@ async function getUser(req, id) {
 async function createUser(req, data) {
     const {
         firstName, lastName, email, phone, password,
-        role, roles, branchId, baseSalary
+        role, roles, branchId, baseSalary, warehouseIds, isMainStock = false
     } = data;
 
     // Validate role
@@ -85,6 +87,12 @@ async function createUser(req, data) {
         if (!Array.isArray(roles) || roles.length === 0) {
             throw { status: 400, message: 'Employees must have at least one role' };
         }
+        if (isMainStock && !roles.includes('stock')) throw { status: 400, message: 'Main Stock Personnel must also have the stock function' };
+        if (Array.isArray(warehouseIds) && warehouseIds.length) {
+            const Warehouse = require('../models/Warehouse');
+            const valid = await Warehouse.countDocuments({ _id: { $in: warehouseIds }, company: req.user.company, branch: branchId, isActive: true });
+            if (valid !== warehouseIds.length) throw { status: 400, message: 'One or more warehouses are invalid for this branch' };
+        }
     }
 
     // Create user (model enforces max 3 employers + auto-generates employeeId)
@@ -99,10 +107,13 @@ async function createUser(req, data) {
         roles: role === 'employee' ? roles : [],
         activeRoles: role === 'employee' ? roles : [],
         branch: role === 'employee' ? branchId : null,
+        assignedWarehouses: role === 'employee' && Array.isArray(warehouseIds) ? warehouseIds : [],
         baseSalary: role === 'employee' ? (parseFloat(baseSalary) || 0) : 0,
-        isMainStock: false,  // ✅ default false — set via update
+        isMainStock: role === 'employee' && !!isMainStock,
         createdBy: req.user._id
     });
+
+    if (user.isMainStock) await User.updateMany({ company: user.company, branch: user.branch, _id: { $ne: user._id } }, { $set: { isMainStock: false } });
 
     await auditHelper.log(req, {
         action: 'USER_CREATE',
@@ -153,26 +164,19 @@ async function updateUser(req, id, data) {
     if (data.baseSalary !== undefined && user.role === 'employee') {
         user.baseSalary = parseFloat(data.baseSalary) || 0;
         }
-        // Main stock flag
-    // Main stock flag
-    if (data.isMainStock !== undefined && user.role === 'employee') {
-        if (data.isMainStock && !user.roles.includes('stock')) {
-            throw { status: 400, message: 'User must have stock role to be main stock' };
-        }
-        user.isMainStock = !!data.isMainStock;
-        if (data.isMainStock && user.branch) {
-            await User.updateMany(
-                { company: user.company, branch: user.branch, _id: { $ne: user._id } },
-                { isMainStock: false }
-            );
-        }
-    }
-
     // Branch (employees only)
     if (data.branchId !== undefined && user.role === 'employee') {
         const branch = await Branch.findOne({ _id: data.branchId, company: req.user.company, isActive: true });
         if (!branch) throw { status: 400, message: 'Branch not found or inactive' };
         user.branch = data.branchId;
+    }
+
+    if (data.warehouseIds !== undefined && user.role === 'employee') {
+        const Warehouse = require('../models/Warehouse');
+        const ids = Array.isArray(data.warehouseIds) ? data.warehouseIds : [];
+        const valid = await Warehouse.find({ _id: { $in: ids }, company: req.user.company, branch: user.branch, isActive: true }).select('_id');
+        if (valid.length !== ids.length) throw { status: 400, message: 'One or more warehouses are invalid for this branch' };
+        user.assignedWarehouses = ids;
     }
 
     // Roles (employees only)
@@ -184,6 +188,12 @@ async function updateUser(req, id, data) {
         user.activeRoles = data.activeRoles !== undefined
             ? data.activeRoles.filter(r => data.roles.includes(r))
             : data.roles;
+    }
+
+    if (user.role === 'employee') {
+        if (data.isMainStock && !user.roles.includes('stock')) throw { status: 400, message: 'Main Stock Personnel must also have the stock function' };
+        if (data.isMainStock !== undefined) user.isMainStock = !!data.isMainStock;
+        if (!user.roles.includes('stock') || data.isActive === false) user.isMainStock = false;
     }
 
     // Toggle active role (pausing one function)
@@ -203,6 +213,10 @@ async function updateUser(req, id, data) {
     if (data.isActive !== undefined) user.isActive = data.isActive;
 
     await user.save();
+
+    if (user.role === 'employee' && user.isMainStock && user.branch) {
+        await User.updateMany({ company: user.company, branch: user.branch, _id: { $ne: user._id } }, { $set: { isMainStock: false } });
+    }
 
     await auditHelper.log(req, {
         action: 'USER_UPDATE',

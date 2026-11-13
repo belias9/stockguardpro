@@ -120,7 +120,8 @@ app.post('/api/whatsapp/webhook', webhookRaw, (req, res) => {
         logger.error('[WhatsApp] Webhook parse error:', err.message);
     }
 });
-app.use(express.json({ limit: '1mb' }));
+// Base64 product photos may accompany a multi-item stock confirmation.
+app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ============================================================
@@ -160,13 +161,16 @@ app.use('/api/health', healthRoute);
 
 // Auth
 app.use('/api/auth', require('./routes/shared/auth'));
+app.use('/api/platform', require('./routes/platform'));
 
 // Employer
 app.use('/api/settings', require('./routes/employer/settings'));
 app.use('/api/branches', require('./routes/employer/branches'));
 app.use('/api/warehouses', require('./routes/employer/warehouses'));
+app.use('/api/stores', require('./routes/employer/stores'));
 app.use('/api/users', require('./routes/employer/users'));
 app.use('/api/audit', require('./routes/employer/audit'));
+app.use('/api/archive', require('./routes/employer/archive'));
 app.use('/api/logo', require('./routes/employer/logo'));
 
 // Employee
@@ -192,6 +196,7 @@ app.use('/api/customers', require('./routes/shared/customers'));
 app.use('/api/dashboard', require('./routes/shared/dashboard'));
 app.use('/api/sync', require('./routes/shared/sync'));
 app.use('/api/company', require('./routes/shared/company'));
+app.use('/api/subscription', require('./routes/shared/subscription'));
 app.use('/api/devices', require('./routes/shared/devices'));
 // ============================================================
 // 10. 404 handler (must be before error handler)

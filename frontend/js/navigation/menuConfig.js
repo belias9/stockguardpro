@@ -9,7 +9,10 @@
         ]},
         { label: 'Setup', items: [
             { page: 'branch-detail', icon: 'fa-code-branch', label: 'Branches & Warehouses' },
+            { page: 'stores', icon: 'fa-store', label: 'Stores' },
+            { page: 'archive', icon: 'fa-archive', label: 'Historical Archive' },
             { page: 'governance', icon: 'fa-landmark', label: 'Ownership & Co-employers' },
+            { page: 'subscription', icon: 'fa-credit-card', label: 'Subscription' },
         ]},
         { label: 'Stock', items: [
             { page: 'inventory', icon: 'fa-boxes', label: 'Inventory' },
@@ -68,7 +71,6 @@
                     { page: 'receipts', icon: 'fa-receipt', label: 'Branch Receipts' },
                     { page: 'cashier', icon: 'fa-money-bill', label: 'Confirm Payments' },
                     { page: 'inventory-mode', icon: 'fa-clipboard-check', label: 'Inventory Mode' },
-                    { page: 'stock-ops', icon: 'fa-boxes', label: 'Enter Purchases' },
                     { page: 'end-of-day', icon: 'fa-calendar-day', label: 'Branch End-of-Day Report' }
                 ]}
             ],

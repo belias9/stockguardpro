@@ -23,6 +23,26 @@ router.get('/passkeys/status', protect, async (req, res, next) => {
     catch (err) { next(err); }
 });
 
+router.get('/passkeys/employees', protect, authorize('employer'), async (req, res, next) => {
+    try {
+        const employees = await User.find({ company: req.user.company, role: 'employee', isActive: true }).select('firstName lastName employeeId branch passkeys.credentialId passkeys.deviceType passkeys.createdAt passkeys.lastUsedAt').populate('branch', 'name');
+        res.json({ success: true, employees: employees.map(e => ({ id: e.id, firstName: e.firstName, lastName: e.lastName, employeeId: e.employeeId, branch: e.branch?.name || '', passkeys: (e.passkeys || []).map(k => ({ credentialId: k.credentialId, deviceType: k.deviceType, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt })) })) });
+    } catch (err) { next(err); }
+});
+
+router.delete('/passkeys/employees/:employeeId/:credentialId', protect, authorize('employer'), async (req, res, next) => {
+    try {
+        const employee = await User.findOne({ _id: req.params.employeeId, company: req.user.company, role: 'employee', isActive: true }).select('firstName lastName passkeys');
+        if (!employee) return res.status(404).json({ success: false, error: 'Employee not found' });
+        const before = employee.passkeys.length;
+        employee.passkeys = employee.passkeys.filter(k => k.credentialId !== req.params.credentialId);
+        if (employee.passkeys.length === before) return res.status(404).json({ success: false, error: 'Passkey not found' });
+        await employee.save();
+        await require('../../utils/auditHelper').log(req, { action: 'EMPLOYEE_PASSKEY_REVOKED', entityType: 'User', entityId: employee._id, entityName: `${employee.firstName} ${employee.lastName}` });
+        res.json({ success: true, message: 'Employee device passkey revoked' });
+    } catch (err) { next(err); }
+});
+
 router.post('/passkeys/register/options', protect, async (req, res, next) => {
     try {
         const User = require('../../models/User'); const user = await User.findById(req.user._id).select('+passkeyChallenge +passkeyChallengePurpose +passkeyChallengeExpiresAt passkeys');

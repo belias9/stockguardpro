@@ -42,7 +42,7 @@ router.get('/:id', async (req, res, next) => {
 // POST /api/branches
 router.post('/', [
     body('name').trim().notEmpty().withMessage('Name required'),
-    body('code').trim().notEmpty().withMessage('Code required'),
+    body('code').optional().trim(),
     body('type').isIn(['store', 'warehouse', 'office', 'mixed']).withMessage('Invalid type'),
     body('address.city').notEmpty().withMessage('City required')
 ], validate, async (req, res, next) => {

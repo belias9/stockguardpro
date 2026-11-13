@@ -4,9 +4,17 @@ const CompanyPolicy = require('../../models/CompanyPolicy');
 const { protect, authorize } = require('../../middleware/auth');
 const auditHelper = require('../../utils/auditHelper');
 const multer = require('multer');
+const webauthn = require('@simplewebauthn/server');
 
 const router = express.Router();
 router.use(protect);
+const webauthnConfig = req => {
+    const origin = process.env.WEBAUTHN_ORIGIN || (process.env.NODE_ENV === 'production' ? process.env.CLIENT_URL : (req.get('origin') || process.env.CLIENT_URL));
+    if (!origin) throw { status: 503, message: 'Configure WEBAUTHN_ORIGIN before passkey acknowledgment' };
+    const parsed = new URL(origin);
+    if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') throw { status: 503, message: 'Passkeys require HTTPS in production' };
+    return { origin: parsed.origin, rpID: process.env.WEBAUTHN_RP_ID || parsed.hostname };
+};
 const validDocumentUrl = value => !value || /^https:\/\//i.test(value) || /^\/uploads\/[A-Za-z0-9_./-]+$/.test(value);
 const documentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single('file');
 
@@ -55,8 +63,49 @@ router.post('/', authorize('employer'), [body('title').trim().isLength({ min: 2,
     } catch (err) { next(err); }
 });
 
+router.post('/:id/acknowledge/passkey/options', async (req, res, next) => {
+    try {
+        if (req.user.role !== 'employee') return res.status(403).json({ success: false, error: 'Employee account required' });
+        const policy = await CompanyPolicy.findOne({ _id: req.params.id, company: req.user.company, active: true });
+        if (!policy || !policy.requiresAcknowledgment) return res.status(404).json({ success: false, error: 'Acknowledgment-required policy not found' });
+        if (policy.acknowledgments.some(a => String(a.employee) === String(req.user._id) && a.version === policy.version)) return res.status(409).json({ success: false, error: 'This version is already acknowledged' });
+        const User = require('../../models/User');
+        const user = await User.findOne({ _id: req.user._id, company: req.user.company, isActive: true }).select('+passkeyChallenge +passkeyChallengePurpose +passkeyChallengeContext +passkeyChallengeExpiresAt passkeys');
+        if (!user?.passkeys?.length) return res.status(428).json({ success: false, error: 'Enroll a device passkey from Attendance first' });
+        const rpID = webauthnConfig(req).rpID;
+        const options = await webauthn.generateAuthenticationOptions({ rpID, userVerification: 'required', allowCredentials: user.passkeys.map(k => ({ id: k.credentialId, transports: k.transports })) });
+        user.passkeyChallenge = options.challenge; user.passkeyChallengePurpose = 'policy_ack'; user.passkeyChallengeContext = `${policy.id}:${policy.version}`; user.passkeyChallengeExpiresAt = new Date(Date.now() + 5 * 60 * 1000); await user.save();
+        res.json({ success: true, options });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/:id/acknowledge/passkey/verify', async (req, res, next) => {
+    try {
+        if (req.user.role !== 'employee') return res.status(403).json({ success: false, error: 'Employee account required' });
+        const User = require('../../models/User');
+        const user = await User.findOne({ _id: req.user._id, company: req.user.company, isActive: true }).select('+passkeyChallenge +passkeyChallengePurpose +passkeyChallengeContext +passkeyChallengeExpiresAt +passkeys.publicKey');
+        const policy = await CompanyPolicy.findOne({ _id: req.params.id, company: req.user.company, active: true });
+        if (!policy || !policy.requiresAcknowledgment) return res.status(404).json({ success: false, error: 'Acknowledgment-required policy not found' });
+        const context = `${policy.id}:${policy.version}`;
+        if (!user?.passkeyChallenge || user.passkeyChallengePurpose !== 'policy_ack' || user.passkeyChallengeContext !== context || user.passkeyChallengeExpiresAt < new Date()) return res.status(400).json({ success: false, error: 'Passkey verification expired or policy changed; start again' });
+        const { origin, rpID } = webauthnConfig(req);
+        const id = req.body.id || req.body.rawId;
+        const passkey = user.passkeys.find(k => k.credentialId === id);
+        if (!passkey) return res.status(401).json({ success: false, error: 'Passkey is not registered to this account' });
+        const verification = await webauthn.verifyAuthenticationResponse({ response: req.body, expectedChallenge: user.passkeyChallenge, expectedOrigin: origin, expectedRPID: rpID, credential: { id: passkey.credentialId, publicKey: Buffer.from(passkey.publicKey, 'base64url'), counter: passkey.counter, transports: passkey.transports }, requireUserVerification: true });
+        if (!verification.verified || !verification.authenticationInfo.userVerified) return res.status(401).json({ success: false, error: 'Passkey verification failed' });
+        passkey.counter = verification.authenticationInfo.newCounter; passkey.lastUsedAt = new Date();
+        user.passkeyChallenge = undefined; user.passkeyChallengePurpose = null; user.passkeyChallengeContext = null; user.passkeyChallengeExpiresAt = null; await user.save();
+        if (!policy.acknowledgments.some(a => String(a.employee) === String(user._id) && a.version === policy.version)) policy.acknowledgments.push({ employee: user._id, version: policy.version, ipAddress: req.ip, userAgent: String(req.get('user-agent') || '').slice(0, 300), method: 'passkey', credentialId: passkey.credentialId });
+        await policy.save();
+        await auditHelper.log(req, { action: 'POLICY_ACKNOWLEDGED_PASSKEY', entityType: 'CompanyPolicy', entityId: policy._id, entityName: policy.title });
+        res.json({ success: true, acknowledged: true, acknowledgedAt: policy.acknowledgments[policy.acknowledgments.length - 1].acknowledgedAt, note: 'Recorded after device passkey user verification. The biometric stays on your device; this is an electronic acknowledgment, not a certified legal signature.' });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.post('/:id/acknowledge', async (req, res, next) => {
     try {
+        if (req.user.role === 'employee') return res.status(428).json({ success: false, error: 'Use passkey verification to acknowledge company policies' });
         const policy = await CompanyPolicy.findOne({ _id: req.params.id, company: req.user.company, active: true });
         if (!policy) return res.status(404).json({ success: false, error: 'Policy not found' });
         if (!policy.requiresAcknowledgment) return res.status(400).json({ success: false, error: 'Acknowledgment is not required' });

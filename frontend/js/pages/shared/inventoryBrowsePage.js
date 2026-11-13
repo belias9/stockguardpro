@@ -42,8 +42,10 @@
             { key: 'itemCode', label: 'Code' },
             { key: 'name', label: 'Name' },
             { key: 'quantity', label: 'Qty', format: (v, r) => `${v} ${r.unit}` },
+            { key: 'quantityPerCarton', label: 'Pieces/carton', format: v => v || '-' },
+            { key: 'cartonPrice', label: 'Carton price', format: v => v == null ? '-' : ui.formatCurrency(v) },
             { key: 'sellingPrice', label: 'Price', format: v => ui.formatCurrency(v) },
-            { key: 'warehouse', label: 'Warehouse', format: v => v?.name || '-' }
+            { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
         ];
         if (seesCost) headers.splice(3, 0, { key: 'unitCost', label: 'Cost', format: v => ui.formatCurrency(v) });
         c.innerHTML = ui.generateTable(headers, this.items, {});

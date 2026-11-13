@@ -6,7 +6,7 @@
 const mongoose = require('mongoose');
 
 const STATUS = ['pending', 'approved', 'rejected', 'expired'];
-const APPROVAL_TYPE = ['below_price', 'large_discount'];
+const APPROVAL_TYPE = ['below_price', 'large_discount', 'cross_branch_sale'];
 
 const priceApprovalSchema = new mongoose.Schema({
     // ============ Tenant ============

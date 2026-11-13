@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StockGuardPro Platform Admin</title><link rel="stylesheet" href="styles/main.css">
+  <style>
+    .platform-wrap{max-width:1280px;margin:0 auto;padding:24px}.platform-top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}.platform-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px}.platform-stat{padding:20px;background:var(--bg-secondary,#fff);border:1px solid var(--border-color,#ddd);border-radius:12px}.platform-stat strong{display:block;font-size:1.7rem;margin-top:8px}.platform-nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}.platform-nav button.active{background:var(--primary,#2563eb);color:#fff}.platform-panel{padding:20px;background:var(--bg-secondary,#fff);border:1px solid var(--border-color,#ddd);border-radius:12px;overflow:auto}.platform-table{width:100%;border-collapse:collapse}.platform-table th,.platform-table td{text-align:left;padding:10px;border-bottom:1px solid var(--border-color,#ddd);vertical-align:top}.platform-login{max-width:440px;margin:10vh auto;padding:28px;background:var(--bg-secondary,#fff);border:1px solid var(--border-color,#ddd);border-radius:14px}.platform-error{color:#b42318;margin:12px 0}.platform-muted{color:var(--text-secondary,#667085)}@media(max-width:650px){.platform-wrap{padding:12px}.platform-table{min-width:760px}}
+  </style>
+</head>
+<body>
+  <main class="platform-wrap">
+    <section id="platform-login" class="platform-login"><h1>StockGuardPro Platform</h1><p class="platform-muted">Super Admin and platform support sign-in</p>
+      <form id="platform-login-form"><div class="form-group"><label for="platform-email">Email</label><input id="platform-email" type="email" autocomplete="username" required></div><div class="form-group"><label for="platform-password">Password</label><input id="platform-password" type="password" autocomplete="current-password" required></div><div id="platform-login-error" class="platform-error" role="alert"></div><button class="btn btn-primary" type="submit">Sign in</button></form>
+      <p class="platform-muted mt-3">Platform access is separate from company accounts.</p></section>
+    <section id="platform-dashboard" class="hidden"><header class="platform-top"><div><h1>Platform administration</h1><span id="platform-welcome" class="platform-muted"></span></div><button id="platform-logout" class="btn btn-secondary">Sign out</button></header>
+      <div id="platform-overview" class="platform-grid"></div><nav class="platform-nav" aria-label="Platform sections"><button class="btn btn-secondary active" data-section="companies">Companies</button><button class="btn btn-secondary" data-section="payments">Platform payments</button><button class="btn btn-secondary" data-section="audit">Platform audit</button></nav><section id="platform-content" class="platform-panel">Loading…</section></section>
+  </main>
+  <script src="js/core/config.js"></script><script src="js/pages/platform/platformApp.js"></script>
+</body>
+</html>

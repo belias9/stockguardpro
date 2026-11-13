@@ -7,9 +7,11 @@ const Customization = require('../models/Customization');
 const Company = require('../models/company');
 const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
+const Store = require('../models/Store');
 const PriceApproval = require('../models/PriceApproval');
 const User = require('../models/User');
 const auditHelper = require('../utils/auditHelper');
+const { nextSequentialCode } = require('./sequenceService');
 const { getViewerRole } = require('./inventoryService');
 
 // ============================================================
@@ -62,22 +64,28 @@ async function listReceipts(req) {
 async function createReceipt(req, data) {
     const {
         items, customer, paymentMethod, paymentDetails,
-        storeLocation, stockhouse, notes, receiptImage
+        storeLocation, storeId, stockhouse, notes
     } = data;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
         throw { status: 400, message: 'At least one item required' };
     }
     if (!storeLocation) throw { status: 400, message: 'Store location required' };
-    if (receiptImage && !(receiptImage.length <= 1100000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(receiptImage))) {
-        throw { status: 400, message: 'Receipt photo must be JPEG, PNG, or WebP under 800 KB' };
-    }
 
     const processedItems = [];
     let subtotal = 0, totalCost = 0, totalDiscount = 0, totalTax = 0;
     let hasBelowPriceItems = false;
-    let originWarehouses = new Set();
+    let originLocations = new Set();
     let originBranches = new Set();
+    let hasCrossBranchItems = false;
+
+    const saleStore = storeId
+        ? await Store.findOne({ _id: storeId, company: req.user.company, isActive: true })
+        : null;
+    if (storeId && !saleStore) throw { status: 404, message: 'Store not found or inactive' };
+    if (req.user.role !== 'employer' && saleStore && saleStore.branch.toString() !== req.user.branch.toString()) {
+        throw { status: 403, message: 'Sales can only be created at a store in your assigned branch' };
+    }
 
     for (const item of items) {
         const inv = await Inventory.findOne({ _id: item.inventoryItem, company: req.user.company, isActive: true });
@@ -94,6 +102,7 @@ async function createReceipt(req, data) {
         const tax = parseFloat(item.tax || 0);
 
         if (qty <= 0) throw { status: 400, message: `Invalid quantity for ${inv.name}` };
+        if (qty > inv.quantity) throw { status: 409, message: `Insufficient stock for ${inv.name}. Available: ${inv.quantity}` };
         if (price <= 0) throw { status: 400, message: `Invalid price for ${inv.name}` };
 
         // Below-price detection
@@ -103,6 +112,9 @@ async function createReceipt(req, data) {
 
         const lineTotal = qty * price - discount + tax;
 
+        const originLocation = inv.locationType === 'store'
+            ? await Store.findOne({ _id: inv.store, company: req.user.company }).select('name')
+            : await Warehouse.findOne({ _id: inv.warehouse, company: req.user.company }).select('name');
         processedItems.push({
             inventoryItem: inv._id,
             itemCode: inv.itemCode,
@@ -114,8 +126,11 @@ async function createReceipt(req, data) {
             totalPrice: lineTotal,
             discount,
             tax,
-            originWarehouse: inv.warehouse,
-            originWarehouseName: (await Warehouse.findById(inv.warehouse).select('name'))?.name || ''
+            originWarehouse: inv.locationType === 'warehouse' ? inv.warehouse : null,
+            originWarehouseName: inv.locationType === 'warehouse' ? (originLocation?.name || '') : '',
+            originStore: inv.locationType === 'store' ? inv.store : null,
+            originStoreName: inv.locationType === 'store' ? (originLocation?.name || '') : '',
+            originLocationType: inv.locationType || 'warehouse'
         });
 
         subtotal += qty * price;
@@ -123,21 +138,30 @@ async function createReceipt(req, data) {
         totalDiscount += discount;
         totalTax += tax;
 
-        originWarehouses.add(inv.warehouse.toString());
+        originLocations.add(`${inv.locationType || 'warehouse'}:${(inv.locationType === 'store' ? inv.store : inv.warehouse).toString()}`);
         originBranches.add(inv.branch.toString());
+        if (req.user.role !== 'employer' && inv.branch.toString() !== req.user.branch.toString()) hasCrossBranchItems = true;
+    }
+
+    const requestedByInventory = new Map();
+    for (const line of processedItems) {
+        const key = line.inventoryItem.toString();
+        requestedByInventory.set(key, (requestedByInventory.get(key) || 0) + line.quantity);
+    }
+    for (const [inventoryId, quantity] of requestedByInventory) {
+        const current = await Inventory.findOne({ _id: inventoryId, company: req.user.company, isActive: true }).select('name quantity');
+        if (!current || quantity > current.quantity) throw { status: 409, message: `Insufficient stock for ${current?.name || 'an item'}. Available: ${current?.quantity ?? 0}, requested: ${quantity}` };
     }
 
     const totalAmount = subtotal - totalDiscount + totalTax;
 
-    const isInterWarehouse = originWarehouses.size > 1 || 
-        (originWarehouses.size === 1 && !originWarehouses.has(req.user.branch?.toString()));
-    const isInterBranch = originBranches.size > 1 || 
-        (originBranches.size === 1 && !originBranches.has(req.user.branch?.toString()));
+    const isInterWarehouse = originLocations.size > 1;
+    const isInterBranch = originBranches.size > 1 || hasCrossBranchItems;
 
         // Create receipt
         const firstItem = processedItems[0];
     const inv = await Inventory.findById(firstItem.inventoryItem).select('branch');
-    const branchToUse = req.user.branch || inv?.branch || null;
+    const branchToUse = saleStore?.branch || req.user.branch || inv?.branch || null;
 
     if (!branchToUse) {
         throw { status: 400, message: 'Branch could not be determined from items' };
@@ -145,6 +169,7 @@ async function createReceipt(req, data) {
 
     const receipt = new Receipt({
         company: req.user.company,
+        receiptId: await nextSequentialCode(Receipt, 'receiptId', req.user.company, 'receipt', 'RCP', 5),
         branch: branchToUse,
         items: processedItems,
         paymentMethod,
@@ -153,25 +178,29 @@ async function createReceipt(req, data) {
         soldBy: req.user._id,
         soldByName: `${req.user.firstName} ${req.user.lastName}`,
         storeLocation,
-        receiptImage: receiptImage || null,
+        store: saleStore?._id || null,
         isInterBranch,
         isInterWarehouse,
         hasBelowPriceItems,
-        status: hasBelowPriceItems ? 'draft' : 'finalized',
+        status: (hasBelowPriceItems || hasCrossBranchItems) ? 'draft' : 'finalized',
         createdBy: req.user._id
     });
 
     await receipt.save();
 
+    if (receipt.status === 'finalized') await deductReceiptStock(receipt, req.user);
+
     // If below-price, create approval request
-    if (hasBelowPriceItems) {
+    if (hasBelowPriceItems || hasCrossBranchItems) {
         for (const item of processedItems) {
             const inv = await Inventory.findById(item.inventoryItem);
-            if (item.unitPrice < inv.sellingPrice) {
+            const belowPrice = item.unitPrice < inv.sellingPrice;
+            const crossBranch = req.user.role !== 'employer' && inv.branch.toString() !== req.user.branch.toString();
+            for (const type of [...(belowPrice ? ['below_price'] : []), ...(crossBranch ? ['cross_branch_sale'] : [])]) {
                 const pa = new PriceApproval({
                     company: req.user.company,
                     branch: req.user.branch,
-                    type: 'below_price',
+                    type,
                     requestedBy: req.user._id,
                     requestedByName: `${req.user.firstName} ${req.user.lastName}`,
                     inventoryItem: item.inventoryItem,
@@ -181,7 +210,7 @@ async function createReceipt(req, data) {
                     unit: item.unit,
                     listedPrice: inv.sellingPrice,
                     proposedPrice: item.unitPrice,
-                    reason: notes || 'Below listed price',
+                    reason: type === 'cross_branch_sale' ? (notes || 'Cross-branch stock sale') : (notes || 'Below listed price'),
                     receipt: receipt._id
                 });
                 await pa.save();
@@ -198,6 +227,30 @@ async function createReceipt(req, data) {
     });
 
     return receipt.toPublicJSON(getViewerRole(req.user));
+}
+
+async function deductReceiptStock(receipt, user) {
+    if (receipt.stockDeducted) return;
+    const demand = new Map();
+    for (const line of receipt.items) {
+        const key = line.inventoryItem.toString();
+        const entry = demand.get(key) || { quantity: 0, itemName: line.itemName };
+        entry.quantity += line.quantity;
+        demand.set(key, entry);
+    }
+    const inventories = [];
+    for (const [inventoryId, line] of demand) {
+        const inv = await Inventory.findOne({ _id: inventoryId, company: receipt.company, isActive: true });
+        if (!inv || inv.quantity < line.quantity) throw { status: 409, message: `Insufficient stock for ${line.itemName}` };
+        inventories.push([inv, line]);
+    }
+    for (const [inv, line] of inventories) {
+        if (inv.movements.some(m => m.reference === receipt.receiptId && m.reason === `Sale ${receipt.receiptId}`)) continue;
+        inv.recordMovement({ type: 'out', quantity: -line.quantity, reason: `Sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: user?._id || receipt.soldBy, performedByName: user ? `${user.firstName} ${user.lastName}` : receipt.soldByName });
+        await inv.save();
+    }
+    receipt.stockDeducted = true;
+    await receipt.save();
 }
 
 // ============================================================
@@ -264,6 +317,24 @@ async function cancelReceipt(req, id, reason) {
         throw { status: 400, message: 'Cannot cancel: withdrawal already completed' };
     }
 
+    if (receipt.stockDeducted) {
+        const returns = new Map();
+        for (const line of receipt.items) {
+            const key = line.inventoryItem.toString();
+            const entry = returns.get(key) || { quantity: 0, itemName: line.itemName };
+            entry.quantity += line.quantity;
+            returns.set(key, entry);
+        }
+        for (const [inventoryId, line] of returns) {
+            const inv = await Inventory.findOne({ _id: inventoryId, company: receipt.company });
+            if (!inv) throw { status: 409, message: `Cannot restore stock for missing item ${line.itemName}` };
+            if (inv.movements.some(m => m.reference === receipt.receiptId && m.reason === `Cancelled sale ${receipt.receiptId}`)) continue;
+            inv.recordMovement({ type: 'return', quantity: line.quantity, reason: `Cancelled sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+            await inv.save();
+        }
+        receipt.stockDeducted = false;
+    }
+
     receipt.status = 'cancelled';
     receipt.cancellation = {
         cancelledAt: new Date(),
@@ -294,6 +365,10 @@ async function approveBelowPrice(req, approvalId) {
     if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) {
         throw { status: 403, message: 'Only manager or employer can approve below-price sales' };
     }
+    if (req.user.role !== 'employer' && pa.branch.toString() !== req.user.branch.toString()) throw { status: 403, message: 'Approval belongs to another branch' };
+
+    const receipt = pa.receipt ? await Receipt.findOne({ _id: pa.receipt, company: req.user.company }) : null;
+    if (pa.receipt && (!receipt || receipt.status !== 'draft')) throw { status: 409, message: 'This receipt is no longer awaiting approval' };
 
     // Cannot approve own request
     if (pa.requestedBy.toString() === req.user._id.toString()) {
@@ -304,7 +379,6 @@ async function approveBelowPrice(req, approvalId) {
     await pa.save();
 
     // If all below-price approvals for this receipt are done â†’ finalize receipt
-    const receipt = await Receipt.findById(pa.receipt);
     if (receipt) {
         const stillPending = await PriceApproval.countDocuments({
             receipt: pa.receipt, status: 'pending'
@@ -312,6 +386,7 @@ async function approveBelowPrice(req, approvalId) {
         if (stillPending === 0) {
             receipt.status = 'finalized';
             await receipt.save();
+            await deductReceiptStock(receipt, req.user);
         }
     }
 
@@ -325,7 +400,37 @@ async function approveBelowPrice(req, approvalId) {
     return pa.toPublicJSON();
 }
 
+async function listPriceApprovals(req) {
+    const query = { company: req.user.company, status: req.query.status || 'pending' };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    else if (req.branch) query.branch = req.branch;
+    const approvals = await PriceApproval.find(query).sort({ createdAt: -1 }).limit(100);
+    return { approvals: approvals.map(item => item.toPublicJSON()) };
+}
+
+async function rejectPriceApproval(req, approvalId, reason) {
+    const query = { _id: approvalId, company: req.user.company, status: 'pending' };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    const approval = await PriceApproval.findOne(query);
+    if (!approval) throw { status: 404, message: 'Approval not found or already processed' };
+    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Only manager or employer can reject sales approvals' };
+    if (approval.requestedBy.toString() === req.user._id.toString()) throw { status: 400, message: 'You cannot reject your own request' };
+    approval.reject(req.user, reason || 'Rejected by manager');
+    await approval.save();
+    if (approval.receipt) await PriceApproval.updateMany({ receipt: approval.receipt, company: req.user.company, status: 'pending', _id: { $ne: approval._id } }, {
+        $set: { status: 'rejected', 'approval.rejectedBy': req.user._id, 'approval.rejectedByName': `${req.user.firstName} ${req.user.lastName}`, 'approval.rejectedAt': new Date(), 'approval.rejectionReason': 'Related approval was rejected' }
+    });
+    const receipt = approval.receipt ? await Receipt.findOne({ _id: approval.receipt, company: req.user.company }) : null;
+    if (receipt && receipt.status === 'draft') {
+        receipt.status = 'cancelled';
+        receipt.cancellation = { cancelledAt: new Date(), cancelledBy: req.user._id, reason: `Approval rejected: ${reason || 'Rejected by manager'}` };
+        await receipt.save();
+    }
+    await auditHelper.log(req, { action: 'PRICE_APPROVAL_REJECT', entityType: 'PriceApproval', entityId: approval._id, entityName: approval.approvalId, severity: 'warning' });
+    return approval.toPublicJSON();
+}
+
 module.exports = {
     listReceipts, createReceipt, confirmPayment,
-    disputePayment, cancelReceipt, approveBelowPrice
+    disputePayment, cancelReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval
 };

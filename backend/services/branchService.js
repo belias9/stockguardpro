@@ -6,6 +6,7 @@ const Branch = require('../models/Branch');
 const Warehouse = require('../models/Warehouse');
 const User = require('../models/User');
 const auditHelper = require('../utils/auditHelper');
+const { nextSequence, alphaCode } = require('./sequenceService');
 
 async function listBranches(req) {
     const { page = 1, limit = 50, isActive } = req.query;
@@ -45,7 +46,8 @@ async function getBranch(req, id) {
 }
 
 async function createBranch(req, data) {
-    const { name, code, type, address, phone, managerId } = data;
+    const { name, type, address, phone, managerId } = data;
+    const code = String(data.code || '').trim().toUpperCase() || `BR${alphaCode(await nextSequence(req.user.company, 'branch'), 3)}`;
 
     // Check unique code in company
     const existing = await Branch.findOne({

@@ -1,7 +1,7 @@
 ﻿const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, authorizeFunction } = require('../../../middleware/auth');
+const { protect, authorizeFunction, authorizeMainStock } = require('../../../middleware/auth');
 const preRecordService = require('../../../services/preRecordService');
 const Warehouse = require('../../../models/Warehouse');
 
@@ -42,12 +42,12 @@ router.put('/:id', authorizeFunction('shop_buyer'), async (req, res, next) => {
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.put('/:id/confirm', authorizeFunction('stock', 'manager'), async (req, res, next) => {
-    try { res.json({ success: true, preRecord: await preRecordService.confirmPreRecord(req, req.params.id, req.body.notes) }); }
+router.put('/:id/confirm', authorizeFunction('stock', 'manager'), authorizeMainStock, async (req, res, next) => {
+    try { res.json({ success: true, preRecord: await preRecordService.confirmPreRecord(req, req.params.id, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.put('/:id/reject', authorizeFunction('stock', 'manager'), [
+router.put('/:id/reject', authorizeFunction('stock', 'manager'), authorizeMainStock, [
     body('reason').notEmpty()
 ], validate, async (req, res, next) => {
     try { res.json({ success: true, preRecord: await preRecordService.rejectPreRecord(req, req.params.id, req.body.reason) }); }

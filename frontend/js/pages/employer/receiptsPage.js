@@ -33,6 +33,7 @@
         ];
         const actions = [
             { icon: 'fa-print', title: 'Print', class: 'text-primary', handler: 'pageReceipts.print' },
+            { icon: 'fa-language', title: 'Translate / print language', class: 'text-info', handler: 'pageReceipts.translate' },
             { icon: 'fa-whatsapp', title: 'WhatsApp', class: 'text-success', handler: 'pageReceipts.sendWA' },
             { icon: 'fa-check', title: 'Confirm Payment', class: 'text-info',
               condition: r => r.paymentStatus === 'pending',
@@ -43,9 +44,11 @@
 
     async showCreate() {
         try {
-            const inv = await inventoryApi.list({ limit: 500 });
+            const [inv, locations] = await Promise.all([inventoryApi.list({ limit: 500 }), inventoryApi.storeOptions()]);
             this.items = inv.items || [];
+            this.stores = locations.stores || [];
             if (!this.items.length) { ui.showToast('warning', 'No items', 'Add inventory first'); return; }
+            if (!this.stores.length) { ui.showToast('warning', 'No stores', 'Create an active store before making sales'); return; }
             this.rows = [{ itemId: '', qty: 1, price: 0 }];
             this.renderCreateModal();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
@@ -71,8 +74,7 @@
                     <div class="form-group"><label>Customer Name</label><input type="text" id="rc-cust" placeholder="Walk-in"></div>
                     <div class="form-group"><label>Customer Phone</label><input type="tel" id="rc-phone" placeholder="+237..."></div>
                 </div>
-                <div class="form-group"><label>Store Location *</label><input type="text" id="rc-store" required placeholder="Main Store"></div>
-                <div class="form-group"><label>Attach receipt/photo (optional)</label><input type="file" id="rc-image" accept="image/*" capture="environment"></div>
+                <div class="form-group"><label>Store Location *</label><select id="rc-store" required>${(this.stores || []).map(s => `<option value="${s._id}">${utils.escapeHtml(s.name)} (${utils.escapeHtml(s.code)})</option>`).join('')}</select></div>
                 <h4 class="mb-2">Items</h4>
                 <div id="rc-rows">${rowsHtml}</div>
                 <button type="button" class="btn btn-secondary btn-sm mb-3" onclick="pageReceipts.addRow()">+ Add Item</button>
@@ -103,12 +105,11 @@
         const items = this.rows.filter(r => r.itemId && r.qty > 0).map(r => ({ inventoryItem: r.itemId, quantity: r.qty, unitPrice: r.price }));
         if (!items.length) { ui.showToast('warning', 'Validation', 'Add at least one item'); return; }
         try {
-            const receiptImage = await utils.readImageFile('rc-image');
             await receiptsApi.create({
                 items,
-                receiptImage,
                 paymentMethod: document.getElementById('rc-method').value,
-                storeLocation: store,
+                storeId: store,
+                storeLocation: document.getElementById('rc-store').selectedOptions[0]?.textContent || '',
                 customer: { name: document.getElementById('rc-cust').value || 'Walk-in Customer', phone: document.getElementById('rc-phone').value }
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'Receipt created'); this.load();
@@ -116,12 +117,21 @@
     }
 
     async print(index) {
+        return this.printInLanguage(index, i18n?.language || 'en');
+    }
+
+    translate(index) {
+        const language = prompt('Receipt language (en or fr):', i18n?.language || 'en');
+        if (language) return this.printInLanguage(index, language.toLowerCase().startsWith('fr') ? 'fr' : 'en');
+    }
+
+    async printInLanguage(index, language) {
         const r = this.receipts[index];
         if (!r) return;
         const w = window.open('', '_blank');
         if (!w) { ui.showToast('warning', 'Print blocked', 'Allow pop-ups to print this receipt'); return; }
         try {
-            const res = await fetch(`${CONFIG.API_BASE_URL}/receipts/${r.id || r._id}/print`, {
+            const res = await fetch(`${CONFIG.API_BASE_URL}/receipts/${r.id || r._id}/print?language=${encodeURIComponent(language)}`, {
                 headers: auth.getAuthHeaders()
             });
             if (!res.ok) throw new Error(await res.text() || 'Receipt could not be loaded');

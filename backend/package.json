@@ -16,7 +16,9 @@
         "seed": "node  scripts/seed.js",
         "backup": "node scripts/backup.js",
         "backup:db": "node scripts/backup.js",
-        "restore:db": "node scripts/restore.js"
+        "restore:db": "node scripts/restore.js",
+        "provision:platform-admin": "node scripts/provision-platform-admin.js",
+        "seed:platform-plans": "node scripts/seed-platform-plans.js"
     },
     "dependencies": {
         "@simplewebauthn/browser": "^13.3.0",

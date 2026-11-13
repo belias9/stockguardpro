@@ -5,6 +5,8 @@ const Company = require('../models/company');
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
 const auditHelper = require('../utils/auditHelper');
+const SubscriptionPlan = require('../models/SubscriptionPlan');
+const Subscription = require('../models/Subscription');
 
 function generateTokens(user) {
     const accessToken = jwt.sign(
@@ -180,6 +182,16 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     if (existing) throw { status: 400, message: 'Company with this name or email already exists' };
 
     const company = await Company.create({ name, email, phone, password, address: address || {} });
+
+    // New companies begin with a configurable 21-day Business trial. The plan
+    // is provisioned server-side; no payment details are required.
+    const businessPlan = await SubscriptionPlan.findOneAndUpdate(
+        { key: 'business' },
+        { $setOnInsert: { key: 'business', name: 'Business', prices: { XAF: { monthly: 30000, annual: 300000 }, XOF: { monthly: 30000, annual: 300000 }, USD: { monthly: null, annual: null } } } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+    const trialStartedAt = new Date();
+    await Subscription.create({ company: company._id, plan: businessPlan._id, currency: 'XAF', status: 'trial', trialStartedAt, trialEndsAt: new Date(trialStartedAt.getTime() + 21 * 86400000), accessPolicy: 'full' });
 
     const employer = await User.create({
         company: company._id, role: 'employer',

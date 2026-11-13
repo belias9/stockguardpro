@@ -171,7 +171,7 @@ async function getEmployeeDashboard(req) {
 // Structure value report
 // ============================================================
 async function getStructureValueReport(req, query) {
-    const { branchId, warehouseId, startDate, endDate } = query;
+    const { branchId, warehouseId, storeId, startDate, endDate } = query;
 
     // Only employer and manager
     if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) {
@@ -183,28 +183,34 @@ async function getStructureValueReport(req, query) {
     if (req.user.role === 'employer') {
         if (branchId) match.branch = branchId;
         if (warehouseId) match.warehouse = warehouseId;
+        if (storeId) match.store = storeId;
     } else {
         match.branch = req.user.branch;
     }
 
-    const items = await Inventory.find(match);
+    const items = await Inventory.find(match).populate('warehouse', 'name code').populate('store', 'name code');
 
-    const byWarehouse = {};
+    const byLocation = {};
     items.forEach(i => {
-        const wid = i.warehouse.toString();
-        if (!byWarehouse[wid]) {
-            byWarehouse[wid] = {
-                warehouse: wid,
+        const locationType = i.locationType === 'store' || i.store ? 'store' : 'warehouse';
+        const locationId = locationType === 'store' ? i.store?._id : i.warehouse?._id;
+        const locationName = locationType === 'store' ? i.store?.name : i.warehouse?.name;
+        const key = `${locationType}:${locationId || 'unassigned'}`;
+        if (!byLocation[key]) {
+            byLocation[key] = {
+                locationType,
+                locationId: locationId || null,
+                locationName: locationName || 'Unassigned location',
                 itemCount: 0,
                 stockValue: 0,
                 sellingValue: 0,
                 potentialProfit: 0
             };
         }
-        byWarehouse[wid].itemCount += 1;
-        byWarehouse[wid].stockValue += i.quantity * i.unitCost;
-        byWarehouse[wid].sellingValue += i.quantity * i.sellingPrice;
-        byWarehouse[wid].potentialProfit += i.quantity * (i.sellingPrice - i.unitCost);
+        byLocation[key].itemCount += 1;
+        byLocation[key].stockValue += i.quantity * i.unitCost;
+        byLocation[key].sellingValue += i.quantity * i.sellingPrice;
+        byLocation[key].potentialProfit += i.quantity * (i.sellingPrice - i.unitCost);
     });
 
     // Actual sales in period
@@ -233,7 +239,7 @@ async function getStructureValueReport(req, query) {
     const profit = sales.totalSold - sales.totalCost;
 
     return {
-        structures: Object.values(byWarehouse),
+        structures: Object.values(byLocation),
         sales: {
             totalSold: sales.totalSold,
             totalCost: sales.totalCost,

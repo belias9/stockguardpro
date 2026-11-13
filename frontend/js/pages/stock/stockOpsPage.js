@@ -26,10 +26,23 @@
     }
     confirmPreRecord(i) {
         const p = this.preRecords?.[i]; if (!p) return;
-        ui.confirm('Confirm purchase', `Add ${p.totalItems} units from ${p.preRecordId} to inventory?`, async () => {
-            try { await preRecordApi.confirm(p._id, {}); ui.showToast('success', 'Entered', 'Purchase added to inventory'); this.loadPreRecords(); this.load(); }
-            catch (err) { ui.showToast('error', 'Cannot confirm', err.message); }
-        });
+        const content = `<p>Enter or confirm quantities for ${p.preRecordId}. Take item photos if needed.</p>
+            ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPEG, PNG, or WebP photo; maximum 800 KB.</small></div>`).join('')}
+            <div class="form-group"><label>Confirmation notes</label><textarea id="confirm-notes"></textarea></div>`;
+        const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.submitConfirmPreRecord(${i})">Confirm and enter stock</button>`;
+        ui.showModal('Confirm purchase', content, footer);
+    }
+    async submitConfirmPreRecord(i) {
+        const p = this.preRecords?.[i]; if (!p) return;
+        try {
+            const itemImages = [];
+            for (const [index] of (p.items || []).entries()) {
+                const imageUrl = await utils.readImageFile(`confirm-photo-${index}`);
+                if (imageUrl) itemImages.push({ index, imageUrl });
+            }
+            await preRecordApi.confirm(p._id, { notes: document.getElementById('confirm-notes')?.value || '', itemImages });
+            ui.closeModal(); ui.showToast('success', 'Entered', 'Purchase added to inventory'); this.loadPreRecords(); this.load();
+        } catch (err) { ui.showToast('error', 'Cannot confirm', err.message); }
     }
     async load() {
         try {
@@ -51,46 +64,69 @@
             { key: 'itemCode', label: 'Code' },
             { key: 'name', label: 'Name' },
             { key: 'quantity', label: 'Qty', format: (v, r) => `<span class="${v <= r.reorderPoint ? 'text-danger' : ''}">${v} ${r.unit}</span>` },
-            { key: 'warehouse', label: 'Warehouse', format: v => v?.name || '-' }
+            { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
         ];
         const actions = [{ icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageStockOps.showAdjust' }];
         c.innerHTML = ui.generateTable(headers, this.items, { actions });
     }
     async showCreate() {
-        const whRes = auth.user.role === 'employer' ? await warehousesApi.list({}) : await inventoryApi.options();
-        const whs = whRes.warehouses || [];
-        if (!whs.length) { ui.showToast('warning', 'No warehouses', 'Create a warehouse first'); return; }
+        const locationRes = await inventoryApi.options();
+        const locations = [...(locationRes.warehouses || []).map(item => ({ ...item, locationType: 'warehouse' })), ...(locationRes.stores || []).map(item => ({ ...item, locationType: 'store' }))];
+        if (!locations.length) { ui.showToast('warning', 'No stock locations', 'Create a store or warehouse first'); return; }
         const content = `
             <form id="stk-form">
                 <div class="grid-2 gap-3">
-                    <div class="form-group"><label>Code *</label><input type="text" id="s-code" required></div>
+                    <div class="form-group"><label>Code (leave blank to generate)</label><input type="text" id="s-code"></div>
                     <div class="form-group"><label>Name *</label><input type="text" id="s-name" required></div>
                 </div>
-                <div class="form-group"><label>Warehouse *</label><select id="s-wh" required>${whs.map(w => `<option value="${w._id}">${w.name}</option>`).join('')}</select></div>
+                <div class="form-group"><label>Item photo</label><input type="file" id="s-image" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPEG, PNG, or WebP image; maximum 800 KB.</small></div>
+                <div class="form-group"><label>Stock location *</label><select id="s-location" required>${locations.map(location => `<option value="${location.locationType}:${location._id}">${location.locationType === 'store' ? 'Store' : 'Warehouse'}: ${utils.escapeHtml(location.name)}</option>`).join('')}</select></div>
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Category *</label><input type="text" id="s-cat" required placeholder="electronics"></div>
                     <div class="form-group"><label>Unit *</label><input type="text" id="s-unit" required placeholder="pieces"></div>
                 </div>
                 <div class="grid-3 gap-3">
-                    <div class="form-group"><label>Qty *</label><input type="number" id="s-qty" required min="0"></div>
-                    <div class="form-group"><label>Cost *</label><input type="number" id="s-cost" required step="0.01"></div>
-                    <div class="form-group"><label>Price</label><input type="number" id="s-price" step="0.01"></div>
+                    <div class="form-group"><label>Stock supplied as</label><select id="s-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div>
+                    <div class="form-group" id="s-piece-qty"><label>Quantity (pieces)</label><input type="number" id="s-qty" min="0"></div>
+                    <div class="form-group hidden" id="s-carton-count"><label>Quantity (cartons)</label><input type="number" id="s-cartons" min="0" step="0.01"></div>
+                </div>
+                <div class="grid-3 gap-3">
+                    <div class="form-group hidden" id="s-qpc-field"><label>Pieces per carton</label><input type="number" id="s-qpc" min="0.01" step="0.01"></div>
+                    <div class="form-group hidden" id="s-carton-price-field"><label>Purchase price per carton</label><input type="number" id="s-carton-price" min="0" step="0.01"></div>
+                    <div class="form-group"><label>Cost per piece</label><input type="number" id="s-cost" step="0.01"></div>
+                    ${(auth.user.role === 'employer' || auth.user.activeRoles?.includes('manager')) ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="s-price" min="0" step="0.01"></div>' : ''}
                 </div>
             </form>`;
         const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.create()">Create</button>`;
         ui.showModal('Add Item', content, footer);
+        document.getElementById('s-mode').addEventListener('change', event => {
+            const cartons = event.target.value === 'cartons';
+            document.getElementById('s-piece-qty').classList.toggle('hidden', cartons);
+            document.getElementById('s-carton-count').classList.toggle('hidden', !cartons);
+            document.getElementById('s-qpc-field').classList.toggle('hidden', !cartons);
+            document.getElementById('s-carton-price-field').classList.toggle('hidden', !cartons);
+            document.getElementById('s-cost').disabled = cartons;
+        });
     }
     async create() {
         try {
+            const images = [];
+            const photo = await utils.readImageFile('s-image');
+            if (photo) images.push(photo);
+            const [locationType, locationId] = document.getElementById('s-location').value.split(':');
             await inventoryApi.create({
-                warehouseId: document.getElementById('s-wh').value,
+                ...(locationType === 'store' ? { storeId: locationId } : { warehouseId: locationId }),
                 itemCode: document.getElementById('s-code').value.toUpperCase(),
                 name: document.getElementById('s-name').value,
                 category: document.getElementById('s-cat').value.toLowerCase(),
                 unit: document.getElementById('s-unit').value.toLowerCase(),
-                quantity: parseFloat(document.getElementById('s-qty').value),
-                unitCost: parseFloat(document.getElementById('s-cost').value),
-                sellingPrice: parseFloat(document.getElementById('s-price').value) || 0
+                quantity: document.getElementById('s-mode').value === 'pieces' ? parseFloat(document.getElementById('s-qty').value) : undefined,
+                cartons: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-cartons').value) : undefined,
+                quantityPerCarton: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-qpc').value) : undefined,
+                cartonPrice: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-carton-price').value) : undefined,
+                unitCost: document.getElementById('s-mode').value === 'pieces' ? parseFloat(document.getElementById('s-cost').value) : undefined,
+                sellingPrice: parseFloat(document.getElementById('s-price')?.value) || 0,
+                images
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'Item added'); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }

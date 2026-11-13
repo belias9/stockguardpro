@@ -39,7 +39,7 @@ router.get('/:id', async (req, res, next) => {
 
 router.post('/', [
     body('name').trim().notEmpty().withMessage('Name required'),
-    body('code').trim().notEmpty().withMessage('Code required'),
+    body('code').optional().trim(),
     body('branchId').notEmpty().withMessage('Branch required')
 ], validate, async (req, res, next) => {
     try {

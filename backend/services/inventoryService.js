@@ -6,6 +6,7 @@ const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
 const auditHelper = require('../utils/auditHelper');
+const { nextSequence, alphaCode } = require('./sequenceService');
 
 function validateItemImages(images) {
     if (images === undefined) return;
@@ -34,19 +35,27 @@ function getViewerRole(user) {
 // List inventory (branch-scoped, filter by warehouse)
 // ============================================================
 async function listInventory(req) {
-    const { warehouseId, category, search, lowStock, page = 1, limit = 50 } = req.query;
+    const { warehouseId, storeId, category, search, lowStock, page = 1, limit = 50 } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company, isActive: true };
 
+    // Sales may browse stock across their company for an explicitly requested
+    // cross-branch sale. The tenant filter remains mandatory and receipt
+    // creation queues manager approval before stock is deducted.
+    const canBrowseForSale = req.user.role === 'employer' || req.user.activeRoles?.includes('sales') || req.user.delegatedPermissions?.some(p => p.key === 'receipts.create' && p.enabled);
+    const companySaleBrowse = req.query.forSale === 'true' && canBrowseForSale;
+
     // Branch isolation
     if (req.user.role !== 'employer') {
-        query.branch = req.user.branch;
+        if (!companySaleBrowse) query.branch = req.user.branch;
     } else if (req.branch) {
         query.branch = req.branch;
     }
 
+    if (warehouseId && storeId) throw { status: 400, message: 'Choose a warehouse or a store inventory, not both' };
     if (warehouseId) query.warehouse = warehouseId;
+    if (storeId) query.store = storeId;
     if (category) query.category = category.toLowerCase();
     if (lowStock === 'true') {
         query.$expr = { $lte: ['$quantity', '$reorderPoint'] };
@@ -63,6 +72,7 @@ async function listInventory(req) {
 
     const items = await Inventory.find(query)
         .populate('warehouse', 'name code')
+        .populate('store', 'name code')
         .populate('branch', 'name code')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -94,6 +104,7 @@ async function getLowStock(req) {
     const viewerRole = getViewerRole(req.user);
     const items = await Inventory.find(query)
         .populate('warehouse', 'name code')
+        .populate('store', 'name code')
         .sort({ quantity: 1 });
 
     return { items: items.map(i => i.toPublicJSON(viewerRole)), count: items.length };
@@ -105,6 +116,7 @@ async function getLowStock(req) {
 async function getItem(req, id) {
     const item = await Inventory.findOne({ _id: id, company: req.user.company })
         .populate('warehouse', 'name code')
+        .populate('store', 'name code')
         .populate('branch', 'name code');
 
     if (!item) throw { status: 404, message: 'Item not found' };
@@ -120,25 +132,40 @@ async function getItem(req, id) {
 // Create item
 // ============================================================
 async function createItem(req, data) {
-    const { warehouseId, itemCode, name, description, category, unit, quantity, unitCost, sellingPrice, minStockLevel, reorderPoint, images, barcode, sku, supplier } = data;
+    const { warehouseId, storeId, name, description, category, unit, quantity, unitCost, sellingPrice, minStockLevel, reorderPoint, images, barcode, sku, supplier } = data;
 
-    if (!warehouseId) throw { status: 400, message: 'Warehouse required' };
+    if (Boolean(warehouseId) === Boolean(storeId)) throw { status: 400, message: 'Choose exactly one stock location: store or warehouse' };
     validateItemImages(images);
 
-    // Validate warehouse belongs to user's branch (or company for employer)
-    const warehouse = await Warehouse.findOne({ _id: warehouseId, company: req.user.company, isActive: true });
-    if (!warehouse) throw { status: 404, message: 'Warehouse not found or inactive' };
+    let warehouse = null;
+    let store = null;
+    if (warehouseId) {
+        warehouse = await Warehouse.findOne({ _id: warehouseId, company: req.user.company, isActive: true });
+        if (!warehouse) throw { status: 404, message: 'Warehouse not found or inactive' };
+    } else {
+        const Store = require('../models/Store');
+        store = await Store.findOne({ _id: storeId, company: req.user.company, isActive: true });
+        if (!store) throw { status: 404, message: 'Store not found or inactive' };
+    }
+    const locationBranch = warehouse?.branch || store.branch;
 
-    if (req.user.role !== 'employer' && warehouse.branch.toString() !== req.user.branch.toString()) {
-        throw { status: 403, message: 'Cannot add items to another branch\'s warehouse' };
+    if (req.user.role !== 'employer' && String(locationBranch) !== String(req.user.branch)) {
+        throw { status: 403, message: 'Cannot add items to another branch\'s stock location' };
+    }
+
+    // Generate a stable, editable code from the item name when omitted.
+    let resolvedCode = String(data.itemCode || '').trim().toUpperCase();
+    if (!resolvedCode) {
+        const initial = String(name || 'I').trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
+        resolvedCode = `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`;
     }
 
     // Check duplicate item code in warehouse
     const existing = await Inventory.findOne({
-        warehouse: warehouse._id,
-        itemCode: itemCode.toUpperCase()
+        ...(warehouse ? { warehouse: warehouse._id } : { store: store._id }),
+        itemCode: resolvedCode
     });
-    if (existing) throw { status: 400, message: `Item code '${itemCode}' already exists in this warehouse` };
+    if (existing) throw { status: 400, message: `Item code '${resolvedCode}' already exists in this stock location` };
     
     const Customization = require('../models/Customization');
     const custom = await Customization.getForCompany(req.user.company);
@@ -152,18 +179,33 @@ async function createItem(req, data) {
     if (!validUnit) {
         throw { status: 400, message: `Unit '${unit}' not defined. Add it in Settings.` };
     }
+    const cartons = data.cartons !== undefined && data.cartons !== '' ? Number(data.cartons) : null;
+    const quantityPerCarton = Number(data.quantityPerCarton);
+    const cartonPrice = Number(data.cartonPrice);
+    if (cartons !== null && (!Number.isFinite(cartons) || cartons <= 0 || !Number.isFinite(quantityPerCarton) || quantityPerCarton <= 0 || !Number.isFinite(cartonPrice) || cartonPrice < 0)) {
+        throw { status: 400, message: 'Carton quantity, pieces per carton, and carton price must be valid' };
+    }
+    const itemUnitCost = cartons !== null ? cartonPrice / quantityPerCarton : Number(unitCost);
+    const initQty = cartons !== null ? cartons * quantityPerCarton : (parseFloat(quantity) || 0);
+    if (!Number.isFinite(itemUnitCost) || itemUnitCost < 0 || !Number.isFinite(initQty) || initQty < 0) {
+        throw { status: 400, message: 'A valid quantity and cost per piece are required' };
+    }
     const item = new Inventory({
         company: req.user.company,
-        branch: warehouse.branch,
-        warehouse: warehouse._id,
-        itemCode: itemCode.toUpperCase(),
+        branch: locationBranch,
+        warehouse: warehouse?._id || null,
+        store: store?._id || null,
+        locationType: store ? 'store' : 'warehouse',
+        itemCode: resolvedCode,
         name,
         description: description || '',
         category: category.toLowerCase(),
         unit: unit.toLowerCase(),
         quantity: 0,  // always 0 — movements add stock
-        unitCost: parseFloat(unitCost),
-        sellingPrice: parseFloat(sellingPrice) || 0,
+        unitCost: itemUnitCost,
+        quantityPerCarton: data.quantityPerCarton ? parseFloat(data.quantityPerCarton) : null,
+        cartonPrice: data.cartonPrice !== undefined && data.cartonPrice !== '' ? parseFloat(data.cartonPrice) : null,
+        sellingPrice: (req.user.role === 'employer' || req.user.activeRoles?.includes('manager')) ? (parseFloat(sellingPrice) || 0) : 0,
         minStockLevel: parseInt(minStockLevel) || 10,
         reorderPoint: parseInt(reorderPoint) || 20,
         images: images || [],
@@ -174,7 +216,6 @@ async function createItem(req, data) {
     });
 
     // If initial quantity specified, record it as a movement
-    const initQty = parseFloat(quantity) || 0;
     if (initQty > 0) {
         item.recordMovement({
             type: 'in',
@@ -192,7 +233,7 @@ async function createItem(req, data) {
         entityType: 'Inventory',
         entityId: item._id,
         entityName: item.name,
-        changes: { after: { itemCode, name, initialQty: initQty } }
+        changes: { after: { itemCode: resolvedCode, name, initialQty: initQty } }
     });
 
     return item.toPublicJSON(getViewerRole(req.user));
@@ -203,6 +244,10 @@ async function createItem(req, data) {
 // ============================================================
 async function updateItem(req, id, data) {
     validateItemImages(data.images);
+    const canSetSellingPrice = req.user.role === 'employer' || req.user.activeRoles?.includes('manager');
+    if (data.sellingPrice !== undefined && !canSetSellingPrice) {
+        throw { status: 403, message: 'Only an employer or manager can set the selling price' };
+    }
     const item = await Inventory.findOne({ _id: id, company: req.user.company });
     if (!item) throw { status: 404, message: 'Item not found' };
 
@@ -216,6 +261,8 @@ async function updateItem(req, id, data) {
         category: item.category,
         unit: item.unit,
         unitCost: item.unitCost,
+        quantityPerCarton: item.quantityPerCarton,
+        cartonPrice: item.cartonPrice,
         sellingPrice: item.sellingPrice,
         minStockLevel: item.minStockLevel,
         reorderPoint: item.reorderPoint
@@ -250,6 +297,8 @@ async function updateItem(req, id, data) {
             item.unit = unitName;
         }
     }
+    if (data.quantityPerCarton !== undefined) item.quantityPerCarton = data.quantityPerCarton === '' ? null : parseFloat(data.quantityPerCarton);
+    if (data.cartonPrice !== undefined) item.cartonPrice = data.cartonPrice === '' ? null : parseFloat(data.cartonPrice);
     if (data.unitCost !== undefined) item.unitCost = parseFloat(data.unitCost);
     if (data.sellingPrice !== undefined) item.sellingPrice = parseFloat(data.sellingPrice);
     if (data.minStockLevel !== undefined) item.minStockLevel = parseInt(data.minStockLevel);

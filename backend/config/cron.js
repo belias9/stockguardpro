@@ -39,6 +39,20 @@ function startCronJobs() {
         } catch (err) { logger.error('[Cron] End-of-day report generation failed:', err.message); }
     });
 
+    cron.schedule('15 2 * * *', async () => {
+        try {
+            const result = await require('../services/archiveService').runScheduledArchive();
+            logger.info('[Cron] Archive eligibility run completed', { companies: result.length });
+        } catch (err) { logger.error('[Cron] Archive run failed:', err.message); }
+    });
+
+    cron.schedule('*/15 * * * *', async () => {
+        try {
+            const released = await require('../services/preRecordService').releaseStaleConfirmations();
+            if (released) logger.warn('[Cron] Released stale purchase confirmations for safe retry', { released });
+        } catch (err) { logger.error('[Cron] Stale purchase confirmation recovery failed:', err.message); }
+    });
+
     logger.info('[Cron] Jobs started');
 }
 

@@ -6,6 +6,7 @@ const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
 const Inventory = require('../models/Inventory');
 const auditHelper = require('../utils/auditHelper');
+const { nextSequence, alphaCode } = require('./sequenceService');
 
 async function listWarehouses(req) {
     const { branchId, page = 1, limit = 50, isActive } = req.query;
@@ -48,7 +49,8 @@ async function getWarehouse(req, id) {
 }
 
 async function createWarehouse(req, data) {
-    const { name, code, branchId, address, managerId, isDefault } = data;
+    const { name, branchId, address, managerId, isDefault } = data;
+    const code = String(data.code || '').trim().toUpperCase() || `WH${alphaCode(await nextSequence(req.user.company, 'warehouse'), 3)}`;
 
     if (!branchId) throw { status: 400, message: 'Branch is required' };
 

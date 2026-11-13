@@ -27,19 +27,20 @@
         } catch (err) { document.getElementById('sales-table').innerHTML = ui.errorState(err.message); }
     }
     async showCreate() {
-        const inv = await inventoryApi.list({ limit: 100 });
+        const [inv, locations] = await Promise.all([inventoryApi.list({ limit: 100, forSale: true }), inventoryApi.storeOptions()]);
         const items = inv.items || [];
+        const stores = locations.stores || [];
+        if (!stores.length) { ui.showToast('warning', 'No stores', 'Create an active store in this branch before making sales'); return; }
         const content = `
             <form id="sl-form">
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Customer Name</label><input type="text" id="s-cust" placeholder="Walk-in"></div>
                     <div class="form-group"><label>Customer Phone</label><input type="tel" id="s-phone"></div>
                 </div>
-                <div class="form-group"><label>Store Location *</label><input type="text" id="s-store" required></div>
-                <div class="form-group"><label>Attach receipt/photo (optional)</label><input type="file" id="s-image" accept="image/*" capture="environment"></div>
+                <div class="form-group"><label>Store Location *</label><select id="s-store" required>${stores.map(s => `<option value="${s._id}">${utils.escapeHtml(s.name)} (${utils.escapeHtml(s.code)})</option>`).join('')}</select></div>
                 <div class="form-group"><label>Item *</label><select id="s-item" required onchange="pageSales.price(this)">
                     <option value="">Select</option>
-                    ${items.map(i => `<option value="${i._id}" data-price="${i.sellingPrice}">${i.name} (${i.itemCode}) — ${ui.formatCurrency(i.sellingPrice)}</option>`).join('')}
+                    ${items.map(i => `<option value="${i._id}" data-price="${i.sellingPrice}">${utils.escapeHtml(i.name)} (${utils.escapeHtml(i.itemCode)}) — ${ui.formatCurrency(i.sellingPrice)}${i.branch?.name ? ` · ${utils.escapeHtml(i.branch.name)}` : ''}</option>`).join('')}
                 </select></div>
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Qty *</label><input type="number" id="s-qty" required min="1" value="1"></div>
@@ -57,12 +58,11 @@
         const itemId = document.getElementById('s-item').value;
         if (!itemId) { ui.showToast('warning', 'Validation', 'Select an item'); return; }
         try {
-            const receiptImage = await utils.readImageFile('s-image');
             await receiptsApi.create({
-                receiptImage,
                 items: [{ inventoryItem: itemId, quantity: parseFloat(document.getElementById('s-qty').value), unitPrice: parseFloat(document.getElementById('s-price').value) }],
                 paymentMethod: document.getElementById('s-method').value,
-                storeLocation: document.getElementById('s-store').value,
+                storeId: document.getElementById('s-store').value,
+                storeLocation: document.getElementById('s-store').selectedOptions[0]?.textContent || '',
                 customer: { name: document.getElementById('s-cust').value || 'Walk-in Customer', phone: document.getElementById('s-phone').value }
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'Receipt created'); this.load();
