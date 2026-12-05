@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const PlatformPayment = require('../models/PlatformPayment');
 const Subscription = require('../models/Subscription');
 const PlatformAuditLog = require('../models/PlatformAuditLog');
+const PlatformSubscriptionHistory = require('../models/PlatformSubscriptionHistory');
 const { reviewPlatformPayment } = require('../services/platformService');
 
 describe('platform subscription payment review', () => {
@@ -44,8 +45,9 @@ describe('platform subscription payment review', () => {
         jest.spyOn(PlatformPayment, 'findOneAndUpdate').mockResolvedValue(reviewed);
         jest.spyOn(Subscription, 'findOne').mockReturnValue({ populate: jest.fn().mockResolvedValue(subscription) });
         jest.spyOn(PlatformAuditLog, 'create').mockResolvedValue({});
+        jest.spyOn(PlatformSubscriptionHistory, 'create').mockResolvedValue({});
 
-        const result = await reviewPlatformPayment({ platformAdmin: { _id: adminId, role: 'super_admin' }, ip: '127.0.0.1' }, paymentId, 'verify');
+        const result = await reviewPlatformPayment({ platformAdmin: { _id: adminId, role: 'analytics_super_admin' }, ip: '127.0.0.1' }, paymentId, 'verify');
 
         expect(PlatformPayment.findOneAndUpdate).toHaveBeenCalledWith(
             { _id: paymentId, status: 'pending' }, expect.any(Object), expect.objectContaining({ new: true })

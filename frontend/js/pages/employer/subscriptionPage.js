@@ -1,14 +1,14 @@
 class SubscriptionPage {
-    constructor() { this.subscription = null; this.plans = []; this.payments = []; this.currency = 'XAF'; }
+    constructor() { this.subscription = null; this.plans = []; this.payments = []; this.currency = 'XAF'; this.planIndex = 0; }
 
     async render(container) {
-        container.innerHTML = `<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-credit-card"></i> Subscription</h3></div><div class="card-body"><div id="subscription-current">${ui.loader()}</div></div></div>
-            <div class="card mb-4"><div class="card-header flex justify-between items-center"><h3>Available plans and pricing</h3><label>Currency <select id="subscription-currency" onchange="pageSubscription.changeCurrency(this.value)"><option>XAF</option><option>XOF</option><option>USD</option></select></label></div><div class="card-body"><div id="subscription-plans" class="grid-2 gap-3">${ui.loader()}</div></div></div>
+        container.innerHTML = `<style>.subscription-carousel{display:flex;align-items:center;justify-content:center;gap:16px;min-height:360px}.subscription-plan-card{width:min(620px,100%);border:1px solid var(--border-color,#dfe5ee);border-radius:16px;padding:24px;background:linear-gradient(145deg,#fff,#f7faff);box-shadow:0 10px 30px #15243b14}.subscription-plan-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.subscription-plan-top h2{margin:0}.subscription-price-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0}.subscription-price-grid>div{padding:16px;border-radius:12px;background:#eef4ff}.subscription-price-grid span{display:block;color:#68778b;font-size:.85rem}.subscription-price-grid strong{display:block;margin-top:6px;font-size:1.25rem}.subscription-feature-list{line-height:2}.subscription-carousel-dots{text-align:center;margin-top:12px}.subscription-carousel-dots button{width:10px;height:10px;border:0;border-radius:50%;background:#cbd5e1;margin:4px;cursor:pointer}.subscription-carousel-dots button.active{background:#165dca;transform:scale(1.3)}@media(max-width:600px){.subscription-carousel{gap:5px}.subscription-carousel>.btn{padding:8px}.subscription-plan-card{padding:16px}}</style><div class="card mb-4"><div class="card-header"><h3><i class="fas fa-credit-card"></i> Subscription</h3></div><div class="card-body"><div id="subscription-current">${ui.loader()}</div></div></div>
+            <div class="card mb-4"><div class="card-header flex justify-between items-center"><h3>Available plans and pricing</h3><label>Currency <select id="subscription-currency" onchange="pageSubscription.changeCurrency(this.value)"><option>XAF</option><option>XOF</option><option>USD</option></select></label></div><div class="card-body"><div id="subscription-plans">${ui.loader()}</div></div></div>
             <div class="card mb-4"><div class="card-header"><h3>Submit a platform payment reference</h3></div><div class="card-body" id="subscription-payment-form"></div></div>
             <div class="card"><div class="card-header"><h3>Platform payment history</h3></div><div class="card-body"><div id="subscription-history">${ui.loader()}</div></div></div>`;
         try {
             const [current, plans, payments] = await Promise.all([subscriptionApi.current(), subscriptionApi.plans(), subscriptionApi.payments()]);
-            this.subscription = current.subscription; this.plans = plans.plans || []; this.payments = payments.payments || [];
+            this.subscription = current.subscription; this.mobileMoneyUssdCode = current.mobileMoneyUssdCode || '*126#'; this.plans = plans.plans || []; this.payments = payments.payments || [];
             this.currency = this.subscription?.currency || 'XAF';
             document.getElementById('subscription-currency').value = this.currency;
             this.renderCurrent(); this.renderPlans(); this.renderPaymentForm(); this.renderHistory();
@@ -33,37 +33,49 @@ class SubscriptionPage {
     renderPlans() {
         const area = document.getElementById('subscription-plans');
         if (!this.plans.length) { area.innerHTML = '<p>No active plans are configured.</p>'; return; }
-        area.innerHTML = this.plans.map(plan => {
-            const prices = plan.prices?.[this.currency] || {};
-            const featureList = (plan.features || []).map(feature => `<li>${utils.escapeHtml(feature)}</li>`).join('');
-            const limits = plan.limits ? Object.entries(plan.limits).map(([key,value]) => `<li>${utils.escapeHtml(key)}: ${utils.escapeHtml(value)}</li>`).join('') : '';
-            const isCurrent = String(this.subscription?.plan?._id || this.subscription?.plan) === String(plan._id);
-            return `<article class="card"><div class="card-header"><h4>${utils.escapeHtml(plan.name)} ${isCurrent ? '<span class="badge badge-success">Current plan</span>' : ''}</h4></div><div class="card-body"><p><strong>Monthly:</strong> ${this.price(prices.monthly)}</p><p><strong>Annual:</strong> ${this.price(prices.annual)}</p>${featureList || limits ? `<ul>${featureList}${limits}</ul>` : '<p class="text-secondary">Plan features and limits have not been configured.</p>'}</div></article>`;
-        }).join('');
+        this.planIndex = Math.min(this.planIndex, this.plans.length - 1);
+        const plan = this.plans[this.planIndex];
+        const prices = plan.prices?.[this.currency] || {};
+        const featureList = (plan.features || []).map(feature => `<span class="badge badge-success mr-1 mb-1">${utils.escapeHtml(feature)}</span>`).join('');
+        const limits = plan.limits ? Object.entries(plan.limits).map(([key,value]) => `<li><strong>${utils.escapeHtml(key)}:</strong> ${utils.escapeHtml(value)}</li>`).join('') : '';
+        const isCurrent = String(this.subscription?.plan?._id || this.subscription?.plan) === String(plan._id);
+        area.innerHTML = `<div class="subscription-carousel"><button class="btn btn-secondary" type="button" aria-label="Previous plan" onclick="pageSubscription.previousPlan()"><i class="fas fa-chevron-left"></i></button><article class="subscription-plan-card"><div class="subscription-plan-top"><div><p class="text-secondary mb-1">Plan ${this.planIndex + 1} of ${this.plans.length}</p><h2>${utils.escapeHtml(plan.name)}</h2></div>${isCurrent ? '<span class="badge badge-success">Current plan</span>' : ''}</div><div class="subscription-price-grid"><div><span>Monthly</span><strong>${this.price(prices.monthly)}</strong><button class="btn btn-primary btn-sm mt-2" onclick="pageSubscription.startPayment('${plan._id}','monthly')">Pay monthly</button></div><div><span>Annual</span><strong>${this.price(prices.annual)}</strong><button class="btn btn-primary btn-sm mt-2" onclick="pageSubscription.startPayment('${plan._id}','annual')">Pay annually</button></div></div><h4>Included features</h4><div class="subscription-feature-list">${featureList || '<span class="text-secondary">No feature list configured</span>'}</div><h4>Limits</h4><ul>${limits || '<li class="text-secondary">No limits configured</li>'}</ul></article><button class="btn btn-secondary" type="button" aria-label="Next plan" onclick="pageSubscription.nextPlan()"><i class="fas fa-chevron-right"></i></button></div><div class="subscription-carousel-dots">${this.plans.map((item,index)=>`<button type="button" class="${index===this.planIndex?'active':''}" aria-label="Show ${utils.escapeHtml(item.name)}" onclick="pageSubscription.showPlan(${index})"></button>`).join('')}</div>`;
     }
+
+    startPayment(planId, billingCycle) { this.selectedPlanId = planId; this.selectedBillingCycle = billingCycle; this.renderPaymentForm(); document.getElementById('subscription-payment-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); ui.showToast('info', 'Payment details opened', 'Choose a method, enter the reference, and submit for verification.'); }
+
+    showPlan(index) { this.planIndex = Math.max(0, Math.min(this.plans.length - 1, Number(index) || 0)); this.renderPlans(); }
+    previousPlan() { this.showPlan(this.planIndex - 1 < 0 ? this.plans.length - 1 : this.planIndex - 1); }
+    nextPlan() { this.showPlan((this.planIndex + 1) % this.plans.length); }
 
     price(value) { return value === null || value === undefined ? 'Contact StockGuardPro' : `${Number(value).toLocaleString()} ${this.currency}`; }
 
     renderPaymentForm() {
         const area = document.getElementById('subscription-payment-form');
-        if (!this.subscription) { area.innerHTML = '<p>Payment requests are unavailable until a subscription is provisioned.</p>'; return; }
-        const price = this.subscription.plan?.prices?.[this.subscription.currency]?.[this.subscription.billingCycle];
-        area.innerHTML = `<p>Request manual verification for the current plan. A submitted reference does not activate a subscription; a Super Admin must verify it.</p><p><strong>Expected amount:</strong> ${this.price(price)} (${utils.escapeHtml(this.subscription.billingCycle)})</p>
+        const selected = this.plans.find(p => String(p._id) === String(this.selectedPlanId)) || this.subscription?.plan || this.plans[0];
+        if (!selected) { area.innerHTML = '<p>Choose an active plan to start payment.</p>'; return; }
+        const cycle = this.selectedBillingCycle || this.subscription?.billingCycle || 'monthly';
+        const price = selected?.prices?.[this.currency]?.[cycle];
+        area.innerHTML = `<p>Selected plan: <strong>${utils.escapeHtml(selected?.name || 'Current plan')}</strong> · ${utils.escapeHtml(cycle)}. Payment remains pending until platform verification.</p><p><strong>Expected amount:</strong> ${this.price(price)}</p>
             <div class="grid-2 gap-3"><div class="form-group"><label>Payment method</label><select id="subscription-method"><option value="manual">Manual payment</option><option value="mobile_money">Mobile Money</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option></select></div><div class="form-group"><label>Payment reference *</label><input id="subscription-reference" maxlength="160" required></div></div>
             <div class="form-group"><label>Evidence link (optional HTTPS URL)</label><input id="subscription-evidence" type="url" placeholder="https://…"></div>
-            <button class="btn btn-primary" onclick="pageSubscription.submitPayment()">Submit for verification</button>`;
+            <button class="btn btn-primary" onclick="pageSubscription.submitPayment()"><i class="fas fa-paper-plane"></i> Submit for verification</button><button class="btn btn-secondary" id="mobile-money-dial" type="button" hidden><i class="fas fa-mobile-alt"></i> Open Mobile Money</button>`;
+        const method = document.getElementById('subscription-method');
+        method?.addEventListener('change', () => { const button = document.getElementById('mobile-money-dial'); if (button) { button.hidden = method.value !== 'mobile_money'; button.onclick = () => { const raw = String(this.mobileMoneyUssdCode || '*126#').trim(); window.location.href = `tel:${encodeURIComponent(raw)}`; }; } });
     }
 
     async submitPayment() {
-        if (!this.subscription) return;
-        const price = this.subscription.plan?.prices?.[this.subscription.currency]?.[this.subscription.billingCycle];
+        const selected = this.plans.find(p => String(p._id) === String(this.selectedPlanId)) || this.subscription?.plan || this.plans[0];
+        if (!selected) return ui.showToast('warning','Choose a plan','Select a plan before submitting payment.');
+        const cycle = this.selectedBillingCycle || this.subscription?.billingCycle || 'monthly';
+        const price = selected?.prices?.[this.currency]?.[cycle];
         if (price === null || price === undefined) { ui.showToast('warning','Custom pricing','Contact StockGuardPro for your Enterprise price'); return; }
         const reference = document.getElementById('subscription-reference').value.trim();
         const evidenceUrl = document.getElementById('subscription-evidence').value.trim();
         if (!reference) { ui.showToast('warning','Reference required','Enter your payment reference'); return; }
         if (evidenceUrl && !/^https:\/\//i.test(evidenceUrl)) { ui.showToast('warning','Invalid evidence link','Evidence links must use HTTPS'); return; }
         try {
-            await subscriptionApi.requestPayment({ amount: Number(price), currency: this.subscription.currency, method: document.getElementById('subscription-method').value, reference, evidenceUrl: evidenceUrl || undefined });
+            await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: document.getElementById('subscription-method').value, reference, evidenceUrl: evidenceUrl || undefined });
             ui.showToast('success','Submitted','Payment is pending platform verification');
             const payments = await subscriptionApi.payments(); this.payments = payments.payments || []; this.renderHistory();
         } catch (error) { ui.showToast('error','Payment request failed',error.message); }
@@ -76,3 +88,4 @@ class SubscriptionPage {
     }
 }
 const pageSubscription = new SubscriptionPage();
+window.pageSubscription = pageSubscription;

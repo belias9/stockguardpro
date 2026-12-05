@@ -23,7 +23,8 @@ async function queueWrite({ company, branch, action, entityType, entityId, paylo
             entityType,
             entityId,
             payload,
-            localId: crypto.randomUUID()
+            localId: crypto.randomUUID(),
+            nextAttemptAt: new Date()
         });
         logger.info('[Sync] Queued', { action, entityType, entityId });
         return entry;
@@ -78,21 +79,14 @@ async function flushQueue() {
 
     flushInProgress = true;
     try {
-    const pending = await SyncQueue.find({ status: 'pending', attempts: { $lt: 5 } })
-        .sort({ createdAt: 1 })
-        .limit(50);
-
-    if (pending.length === 0) return { flushed: 0 };
-
     const results = { success: 0, failed: 0, conflicts: 0 };
     const syncSecret = process.env.SYNC_SECRET;
     if (!syncSecret || syncSecret.length < 32) return { skipped: true, reason: 'SYNC_SECRET is not configured securely' };
 
-    for (const entry of pending) {
-        entry.status = 'syncing';
-        entry.attempts += 1;
-        entry.lastAttemptAt = new Date();
-        await entry.save();
+    await SyncQueue.updateMany({ status: 'syncing', lockedAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { $set: { status: 'pending', lockedAt: null, error: 'Recovered a stale sync lock', nextAttemptAt: new Date() } });
+    for (let i = 0; i < 50; i++) {
+        const entry = await SyncQueue.findOneAndUpdate({ status: 'pending', attempts: { $lt: 5 }, $or: [{ nextAttemptAt: { $lte: new Date() } }, { nextAttemptAt: null }] }, { $set: { status: 'syncing', lockedAt: new Date(), lastAttemptAt: new Date() }, $inc: { attempts: 1 } }, { new: true, sort: { createdAt: 1 } });
+        if (!entry) break;
 
         try {
             const body = {
@@ -122,6 +116,7 @@ async function flushQueue() {
             if (res.ok) {
                 const data = await res.json();
                 entry.status = 'synced';
+                entry.lockedAt = null;
                 entry.syncedAt = new Date();
                 entry.serverId = data.serverId || null;
                 await entry.save();
@@ -129,6 +124,8 @@ async function flushQueue() {
             } else if (res.status === 409) {
                 const conflict = await res.json().catch(() => ({}));
                 entry.status = 'conflict';
+                entry.lockedAt = null;
+                entry.conflictReason = String(conflict.error || 'Conflict with cloud data').slice(0, 1000);
                 entry.error = String(conflict.error || 'Conflict with cloud data').slice(0, 1000);
                 await entry.save();
                 results.conflicts++;
@@ -137,6 +134,8 @@ async function flushQueue() {
             }
         } catch (err) {
             entry.status = entry.attempts >= 5 ? 'failed' : 'pending';
+            entry.lockedAt = null;
+            entry.nextAttemptAt = new Date(Date.now() + Math.min(60, 2 ** entry.attempts) * 1000);
             entry.error = err.message;
             await entry.save();
             results.failed++;
@@ -158,8 +157,9 @@ async function getQueueStats(branchId) {
     const failed = await SyncQueue.countDocuments({ branch: branchId, status: 'failed' });
     const conflicts = await SyncQueue.countDocuments({ branch: branchId, status: 'conflict' });
     const synced = await SyncQueue.countDocuments({ branch: branchId, status: 'synced' });
+    const resolved = await SyncQueue.countDocuments({ branch: branchId, status: 'resolved' });
 
-    return { pending, failed, conflicts, synced };
+    return { pending, failed, conflicts, synced, resolved };
 }
 
 // ============================================================
@@ -168,9 +168,23 @@ async function getQueueStats(branchId) {
 async function retryFailed(branchId) {
     await SyncQueue.updateMany(
         { branch: branchId, status: 'failed' },
-        { status: 'pending', attempts: 0 }
+        { $set: { status: 'pending', attempts: 0, lockedAt: null, nextAttemptAt: new Date(), error: '', conflictReason: '' } }
     );
     return flushQueue();
+}
+
+// Mark a conflict as reviewed without deleting its payload. This preserves the
+// evidence needed for audit/recovery while preventing repeated automatic retries.
+async function resolveConflict(id, user, resolution, note = '') {
+    const allowed = ['accept_local', 'keep_server', 'dismiss'];
+    if (!allowed.includes(resolution)) throw new Error('Unsupported sync conflict resolution');
+    const item = await SyncQueue.findOneAndUpdate(
+        { _id: id, branch: user.branch, status: 'conflict' },
+        { $set: { status: 'resolved', resolvedAt: new Date(), resolvedBy: user._id, error: note || `Resolved by manager: ${resolution}`, conflictReason: `${resolution}${note ? `: ${note}` : ''}`, lockedAt: null } },
+        { new: true }
+    );
+    if (!item) throw new Error('Sync conflict not found or already resolved');
+    return item;
 }
 
 // ============================================================
@@ -182,7 +196,7 @@ function startSyncWorker() {
 
     logger.info('[Sync] Worker started (every 30s)');
 
-    SyncQueue.updateMany({ status: 'syncing', lastAttemptAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { $set: { status: 'pending', error: 'Recovered a stale sync attempt after server restart' } }).catch(err => logger.error('[Sync] Could not recover stale queue items:', err.message));
+    SyncQueue.updateMany({ status: 'syncing', $or: [{ lockedAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { lockedAt: null, lastAttemptAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }] }, { $set: { status: 'pending', lockedAt: null, nextAttemptAt: new Date(), error: 'Recovered a stale sync attempt after server restart' } }).catch(err => logger.error('[Sync] Could not recover stale queue items:', err.message));
 
     setInterval(async () => {
         try {
@@ -199,6 +213,7 @@ module.exports = {
     flushQueue,
     getQueueStats,
     retryFailed,
+    resolveConflict,
     startSyncWorker,
     signPayload
 };

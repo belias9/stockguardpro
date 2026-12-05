@@ -6,6 +6,7 @@
 const CashierSession = require('../models/CashierSession');
 const Receipt = require('../models/Receipt');
 const auditHelper = require('../utils/auditHelper');
+const AccountingEntry = require('../models/AccountingEntry');
 
 // ============================================================
 // Get or create today's session for cashier
@@ -18,6 +19,25 @@ async function getOrCreateSession(req) {
         cashier: req.user._id,
         date: today
     });
+
+    // A closed session is immutable. New confirmations are assigned to the
+    // next business session instead of failing with "Session is closed".
+    // Employers can still review or intervene through the session handover.
+    if (session?.status === 'closed') {
+        const nextDate = new Date(today);
+        nextDate.setDate(nextDate.getDate() + 1);
+        session = await CashierSession.findOne({ cashier: req.user._id, date: nextDate });
+        if (!session) {
+            session = await CashierSession.create({
+                company: req.user.company,
+                branch: req.user.branch,
+                cashier: req.user._id,
+                cashierName: `${req.user.firstName} ${req.user.lastName}`,
+                date: nextDate
+            });
+        }
+        return session;
+    }
 
     if (!session) {
         session = await CashierSession.create({
@@ -37,7 +57,11 @@ async function getOrCreateSession(req) {
 // ============================================================
 async function getCurrentSession(req) {
     const session = await getOrCreateSession(req);
-    return session.toPublicJSON('cashier');
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    const end = new Date(start); end.setDate(end.getDate() + 1);
+    const [sales] = await Receipt.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, paymentStatus: 'confirmed', status: { $nin: ['cancelled', 'refunded'] }, createdAt: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$totalAmount' }, credit: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'credit'] }, '$totalAmount', 0] } } } }]);
+    const [expenses] = await AccountingEntry.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved', date: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]);
+    return { ...session.toPublicJSON('cashier'), summary: { totalSales: sales?.total || 0, creditSales: sales?.credit || 0, totalExpenses: expenses?.total || 0, totalConfirmedPayments: session.totals.totalReceived || 0 } };
 }
 
 // ============================================================
@@ -50,7 +74,10 @@ async function getPendingReceipts(req) {
     const receipts = await Receipt.find({
         company: req.user.company,
         branch: req.user.branch,
-        paymentStatus: 'pending',
+        $or: [
+            { paymentStatus: 'pending' },
+            { paymentStatus: 'confirmed', requiresCashierReconfirmation: true }
+        ],
         status: { $in: ['draft', 'finalized'] },
         createdAt: { $gte: today }
     })
@@ -72,25 +99,35 @@ async function confirmPayment(req, receiptId, notes) {
     });
 
     if (!receipt) throw { status: 404, message: 'Receipt not found' };
-    if (receipt.paymentStatus === 'confirmed') {
-        throw { status: 400, message: 'Payment already confirmed' };
-    }
+    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier') && !req.user.activeRoles?.includes('manager');
+    const isReconfirmation = receipt.paymentStatus === 'confirmed' && receipt.requiresCashierReconfirmation;
+    if (receipt.paymentStatus === 'confirmed' && !isReconfirmation) throw { status: 400, message: 'Payment already confirmed' };
+    if (isReconfirmation && !isCashier) throw { status: 403, message: 'Only the cashier can reconfirm this payment' };
 
     // Confirm the receipt
-    receipt.confirmPayment(req.user, notes || '');
+    if (isReconfirmation) {
+        receipt.requiresCashierReconfirmation = false;
+        receipt.cashierConfirmation.confirmedBy = req.user._id;
+        receipt.cashierConfirmation.confirmedByName = `${req.user.firstName} ${req.user.lastName}`;
+        receipt.cashierConfirmation.confirmedAt = new Date();
+        receipt.cashierConfirmation.notes = notes || 'Cashier reconfirmed';
+    } else {
+        receipt.confirmPayment(req.user, notes || '');
+        if (!isCashier) {
+            receipt.requiresCashierReconfirmation = true;
+            receipt.previousConfirmation = { confirmedByName: `${req.user.firstName} ${req.user.lastName}`, confirmedAt: new Date(), notes: notes || '' };
+        }
+    }
     await receipt.save();
-    await require('./ledgerService').postReceipt(receipt);
+    if (isCashier) await require('./ledgerService').postReceipt(receipt);
 
     // Add to cashier session
-    const session = await getOrCreateSession(req);
-    session.addTransaction({
-        receipt: receipt._id,
-        receiptId: receipt.receiptId,
-        amount: receipt.totalAmount,
-        cost: receipt.totalCost,
-        paymentMethod: receipt.paymentMethod
-    });
-    await session.save();
+    let session = null;
+    if (isCashier) {
+        session = await getOrCreateSession(req);
+        session.addTransaction({ receipt: receipt._id, receiptId: receipt.receiptId, amount: receipt.totalAmount, cost: receipt.totalCost, paymentMethod: receipt.paymentMethod });
+        await session.save();
+    }
 
     await auditHelper.log(req, {
         action: 'PAYMENT_CONFIRM',
@@ -101,7 +138,7 @@ async function confirmPayment(req, receiptId, notes) {
 
     return {
         receipt: receipt.toPublicJSON('cashier'),
-        session: session.toPublicJSON('cashier')
+        session: session ? session.toPublicJSON('cashier') : null
     };
 }
 
@@ -164,6 +201,17 @@ async function closeSession(req, notes) {
     session.close(notes || 'End of day');
     await session.save();
 
+    await require('./notificationService').notifyApprovalIncharge({
+        company: req.user.company,
+        branch: req.user.branch,
+        type: 'cashier_handover',
+        title: 'Cashier handover requires confirmation',
+        message: `${session.cashierName} closed a session with ${session.totals.totalReceived.toFixed(2)} expected. Confirm the money received.`,
+        page: 'manager-approvals',
+        entityType: 'CashierSession',
+        entityId: session._id
+    });
+
     await auditHelper.log(req, {
         action: 'UPDATE',
         entityType: 'CashierSession',
@@ -214,6 +262,42 @@ async function listSessions(req) {
     };
 }
 
+// Confirm physical cash/payment handover after the cashier has closed the session.
+async function confirmHandover(req, sessionId, receivedAmount, notes) {
+    if (receivedAmount === undefined || receivedAmount === null || Number.isNaN(Number(receivedAmount)) || Number(receivedAmount) < 0) {
+        throw { status: 400, message: 'A valid amount received is required' };
+    }
+    const query = { _id: sessionId, company: req.user.company };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    const session = await CashierSession.findOne(query);
+    if (!session) throw { status: 404, message: 'Cashier session not found' };
+    const expectedAmount = Number(session.handover?.expectedAmount ?? session.totals.totalReceived ?? 0);
+    const actualAmount = Number(receivedAmount);
+    const variance = Math.round((actualAmount - expectedAmount) * 100) / 100;
+    try { session.confirmHandover(req.user, actualAmount, String(notes || '').slice(0, 500)); }
+    catch (err) { throw { status: 400, message: err.message }; }
+    await session.save();
+    if (variance !== 0) {
+        await require('./notificationService').notifyApprovalIncharge({
+            company: req.user.company,
+            branch: session.branch,
+            type: 'cashier_handover_variance',
+            title: 'Cashier handover variance detected',
+            message: `${session.cashierName}: expected ${expectedAmount.toFixed(2)}, received ${actualAmount.toFixed(2)} (${variance > 0 ? '+' : ''}${variance.toFixed(2)}).`,
+            page: 'manager-approvals',
+            entityType: 'CashierSession',
+            entityId: session._id
+        });
+    }
+    await auditHelper.log(req, {
+        action: 'UPDATE', entityType: 'CashierSession', entityId: session._id,
+        entityName: `Cash handover ${session.cashierName}`,
+        changes: { before: { expectedAmount }, after: { receivedAmount: actualAmount, variance } },
+        severity: variance !== 0 ? 'warning' : 'info'
+    });
+    return session.toPublicJSON('employer');
+}
+
 module.exports = {
     getOrCreateSession,
     getCurrentSession,
@@ -222,5 +306,6 @@ module.exports = {
     disputePayment,
     getDailyReport,
     closeSession,
-    listSessions
+    listSessions,
+    confirmHandover
 };

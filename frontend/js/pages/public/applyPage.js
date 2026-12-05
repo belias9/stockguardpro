@@ -1,6 +1,6 @@
 document.getElementById('application-form')?.addEventListener('submit', async event => {
     event.preventDefault();
-    const companyId = new URLSearchParams(location.search).get('company');
+    const companyId = new URLSearchParams(location.search).get('company') || new URLSearchParams(location.search).get('companyId');
     const result = document.getElementById('apply-result');
     if (!/^[a-f\d]{24}$/i.test(companyId || '')) { result.textContent = 'This application link is missing a valid company ID.'; return; }
     const payload = new FormData(event.currentTarget);

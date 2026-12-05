@@ -4,7 +4,7 @@ const tutorialWorkflows = {
         intro: 'Set up the company, delegate work, monitor branches and review financial activity.',
         slides: [
             { title: 'Start with company setup', page: 'settings', action: 'Open Settings', steps: ['Open Settings and enter company details, contact information and receipt preferences.', 'Upload a company logo or use the logo generator.', 'Add company policies and certificates. Make policies employees must acknowledge available before they continue.', 'Set attendance rules and choose the company end of day report sections.'] },
-            { title: 'Create the company structure', page: 'branch-detail', action: 'Open Branches & Warehouses', steps: ['Create each branch and its warehouses.', 'Set the correct branch as the employee’s home branch when creating their account.', 'Add inventory to the correct warehouse so sales and transfers affect the right stock.'] },
+            { title: 'Create the company structure', page: 'branch-detail', action: 'Open Branches & Warehouses', steps: ['Create each branch, then open it to add and manage its warehouses.', 'Set the correct branch as the employee’s home branch when creating their account.', 'Add inventory to the correct warehouse so sales and transfers affect the right stock.'] },
             { title: 'Create people and assign access', page: 'users', action: 'Open Users & Roles', steps: ['Create a user with their name, contact details, branch and login credentials.', 'Assign only the roles needed for their work.', 'Use Task Permissions for exceptional tasks and set an approver where the task needs supervision.', 'Review delegated employer scopes separately from employee roles.'] },
             { title: 'Follow stock from receipt to dispatch', page: 'inventory', action: 'Open Inventory', steps: ['Review inventory and low stock by branch and warehouse.', 'Have stock staff enter confirmed purchases or request transfers.', 'Review pending approvals before stock is received, moved or dispatched.', 'Use Receipts and Withdrawals to investigate what left stock and why.'] },
             { title: 'Review sales, customers and branch cash', page: 'receipts', action: 'Open Receipts', steps: ['Open a receipt to verify items, quantities, payment and confirmation status.', 'Open Customers to review a customer’s receipts and credit activity.', 'Use Accounting for branch expenses, customer credit and company level accounting.', 'Company loans are visible only to employers or people you explicitly authorize.'] },
@@ -94,6 +94,7 @@ const tutorialWorkflows = {
         label: 'All Employees',
         intro: 'Use the shared employee tools and follow your manager’s process for your assigned work.',
         slides: [
+            { title: 'Set up the attendance station', page: 'attendance', action: 'Open Attendance Setup', steps: ['On the Employer Attendance page, register the employee phone as a shared attendance device and select the branches it may serve.', 'Select the employee whose registered phone will be the station, then activate it. Only one station is active by default.', 'Open the kiosk link on that phone over HTTPS or localhost and keep the screen available for employees.', 'For phone biometrics, register each employee with their own passkey on the shared phone. StockGuardPro stores only the credential identifier, never fingerprint or Face ID data.', 'For an external terminal, use the vendor SDK/API and the terminal key shown once during registration; a normal browser cannot directly read raw fingerprint data.'] },
             { title: 'Sign in and check your instructions', page: 'dashboard', action: 'Open Dashboard', steps: ['Sign in using your own account and check the correct branch is selected.', 'If company policies require acknowledgment, read and sign them before starting work.', 'Never share your password, passkey or account with another person.'] },
             { title: 'Record attendance', page: 'attendance', action: 'Open My Attendance', steps: ['Choose the assigned attendance device or method if prompted.', 'Clock in when you begin work and clock out when you finish.', 'Tell your manager promptly if the device, phone or connection fails. Do not clock in for another person.'] },
             { title: 'Use company tools responsibly', page: 'browse-inventory', action: 'Browse Items', steps: ['Use Browse Items to check information available to your role.', 'Use Messages for work communication and keep customer or company information private.', 'Open My Salary to view your available pay details and report discrepancies to the employer.'] },
@@ -107,14 +108,14 @@ class TutorialPage {
 
     availableRoles() {
         const user = auth.user || {};
-        if (user.role === 'employer') return user.isPrimaryEmployer === false ? ['co_employer'] : ['employer'];
+        if (user.role === 'employer') return user.isPrimaryEmployer === false ? ['co_employer'] : ['employer', 'manager', 'cashier', 'sales', 'shop_buyer', 'stock', 'main_stock', 'accounting', 'employee'];
         const roles = user.activeRoles || [];
         const available = [];
         if (roles.includes('manager')) available.push('manager');
         if (roles.includes('cashier')) available.push('cashier');
         if (roles.includes('sales')) available.push('sales');
         if (roles.includes('shop_buyer')) available.push('shop_buyer');
-        if (roles.includes('stock')) available.push(user.isMainStock ? 'main_stock' : 'stock');
+        if (roles.includes('stock') || roles.includes('main_stock')) available.push(user.isMainStock || roles.includes('main_stock') ? 'main_stock' : 'stock');
         if (roles.includes('accounting')) available.push('accounting');
         available.push('employee');
         return [...new Set(available)];

@@ -14,9 +14,16 @@ const companySchema = new mongoose.Schema({
         shareholders: [{
             name: { type: String, required: true, trim: true, maxlength: 120 },
             email: { type: String, trim: true, lowercase: true, maxlength: 160, default: '' },
+            phone: { type: String, trim: true, maxlength: 40, default: '' },
+            address: { type: String, trim: true, maxlength: 500, default: '' },
+            identificationReference: { type: String, trim: true, maxlength: 120, default: '' },
             shares: { type: Number, min: 0, default: 0 },
             ownershipPercent: { type: Number, min: 0, max: 100, default: 0 },
-            votingPercent: { type: Number, min: 0, max: 100, default: 0 }
+            votingPercent: { type: Number, min: 0, max: 100, default: 0 },
+            signedAt: { type: Date, default: null },
+            signatureCredentialId: { type: String, default: '', maxlength: 300 },
+            signatureDeviceType: { type: String, default: '', maxlength: 80 },
+            signatureUserVerified: { type: Boolean, default: false }
         }],
         updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
         updatedAt: { type: Date, default: null }
@@ -68,14 +75,27 @@ const companySchema = new mongoose.Schema({
             start: { type: String, default: '08:00' },
             end: { type: String, default: '17:00' }
         },
+        attendance: {
+            method: { type: String, enum: ['phone', 'biometric', 'both'], default: 'phone' },
+            latitude: { type: Number, min: -90, max: 90, default: null },
+            longitude: { type: Number, min: -180, max: 180, default: null },
+            radiusMeters: { type: Number, min: 10, max: 10000, default: 150 },
+            requireLocation: { type: Boolean, default: false },
+            blockSharedPhone: { type: Boolean, default: true }
+        },
         workingDays: {
             type: [String],
             default: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
         },
+        holidays: [{ date: { type: Date, required: true }, name: { type: String, default: '', maxlength: 120 } }],
         autoDeductAbsence: { type: Boolean, default: true },
+        absenceDeductionMode: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
         absenceDeductionRate: { type: Number, default: 0.1, min: 0, max: 1 },
+        absenceDeductionAmount: { type: Number, default: 0, min: 0 },
         autoDeductLate: { type: Boolean, default: true },
+        lateDeductionMode: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
         lateDeductionRate: { type: Number, default: 0.5 },  // % of daily rate per hour late
+        lateDeductionAmount: { type: Number, default: 0, min: 0 },
         lateGraceMinutes: { type: Number, default: 15 },     // grace period before deducting
         // Receipt rules
         receiptWhatsAppThreshold: {
@@ -101,6 +121,18 @@ const companySchema = new mongoose.Schema({
             min: 0,
             max: 100
         },
+        // Generic payroll rules. Rates default to zero because jurisdiction and
+        // employment contracts must be supplied by the company; zero means no
+        // automatic statutory deduction is applied.
+        payrollRules: {
+            overtimeMultiplier: { type: Number, default: 1.5, min: 0, max: 10 },
+            taxEnabled: { type: Boolean, default: false },
+            taxRate: { type: Number, default: 0, min: 0, max: 1 },
+            pensionEnabled: { type: Boolean, default: false },
+            pensionEmployeeRate: { type: Number, default: 0, min: 0, max: 1 },
+            insuranceEnabled: { type: Boolean, default: false },
+            insuranceEmployeeRate: { type: Number, default: 0, min: 0, max: 1 }
+        },
 
         // Open/close times
         openTime: { type: String, default: '08:00' },
@@ -111,6 +143,12 @@ const companySchema = new mongoose.Schema({
         endOfDayManagerSections: {
             type: [{ type: String, enum: ['goodsBought', 'attendance', 'cashier', 'transfers', 'inventoryAlerts', 'faultyGoods', 'aiInsights'] }],
             default: ['goodsBought', 'attendance', 'cashier', 'transfers', 'inventoryAlerts', 'faultyGoods']
+        },
+        managerAccess: {
+            warehouses: { type: Boolean, default: false },
+            users: { type: Boolean, default: false },
+            taskPermissions: { type: Boolean, default: false },
+            applications: { type: Boolean, default: false }
         }
     },
     whatsappIntegration: {
@@ -122,12 +160,14 @@ const companySchema = new mongoose.Schema({
     // ============ Features (toggles) ============
     features: {
         ai: { type: Boolean, default: true },
+        ai_general_manager: { type: Boolean, default: false },
         whatsapp: { type: Boolean, default: false },
         sync: { type: Boolean, default: true },
         inventoryMode: { type: Boolean, default: true },
         customerWhatsApp: { type: Boolean, default: false },
         multiCurrency: { type: Boolean, default: false }
     },
+    aiServices: { type: [String], default: [] },
 
     // ============ Customization ============
     customCategories: [{

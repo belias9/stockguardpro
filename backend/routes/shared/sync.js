@@ -222,4 +222,16 @@ router.get('/queue', protect, async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+// POST /api/sync/resolve — review a conflict without discarding its payload
+router.post('/resolve', protect, async (req, res, next) => {
+    try {
+        if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) return res.status(403).json({ success: false, error: 'Only manager/employer' });
+        const { id, resolution, note } = req.body || {};
+        if (!id || !resolution) return res.status(400).json({ success: false, error: 'id and resolution are required' });
+        const actor = typeof req.user.toObject === 'function' ? req.user.toObject() : req.user;
+        const item = await syncService.resolveConflict(id, { ...actor, branch: req.user.branch || req.branch }, resolution, note);
+        res.json({ success: true, item });
+    } catch (err) { next(err); }
+});
+
 module.exports = router;

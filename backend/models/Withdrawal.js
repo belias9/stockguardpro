@@ -15,7 +15,7 @@ const WITHDRAWAL_STATUS = [
     'cancelled'
 ];
 
-const TRANSFER_TYPES = ['store_to_warehouse', 'warehouse_to_warehouse', 'branch_to_branch'];
+const TRANSFER_TYPES = ['store_to_warehouse', 'warehouse_to_store', 'warehouse_to_warehouse', 'branch_to_branch'];
 
 const withdrawalSchema = new mongoose.Schema({
     // ============ Tenant ============
@@ -24,6 +24,7 @@ const withdrawalSchema = new mongoose.Schema({
     sourceWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', required: true },
     destinationBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', required: true, index: true },
     destinationWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
+    destinationStore: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
 
     // ============ Identity ============
     withdrawalId: { type: String, unique: true, required: true },  // WD-YYMMDD-XXXX
@@ -41,6 +42,9 @@ const withdrawalSchema = new mongoose.Schema({
         itemCode: { type: String, required: true },
         itemName: { type: String, required: true },
         quantity: { type: Number, required: true, min: 1 },
+        cartons: { type: Number, default: null, min: 0.01 },
+        quantityPerCarton: { type: Number, default: null, min: 0.01 },
+        cartonPrice: { type: Number, default: null, min: 0 },
         unit: { type: String, required: true },
         unitCost: { type: Number, required: true, min: 0 },
         totalCost: { type: Number, required: true, min: 0 }
@@ -137,7 +141,7 @@ withdrawalSchema.pre('validate', function (next) {
                     String(date.getMonth() + 1).padStart(2, '0') +
                     String(date.getDate()).padStart(2, '0');
         const rand = Math.floor(1000 + Math.random() * 9000);
-        this.withdrawalId = `WD-${ymd}-${rand}`;
+        this.withdrawalId = `WTH${ymd}${rand}`;
     }
 
     this.totalItems = this.items.reduce((s, i) => s + i.quantity, 0);
@@ -149,6 +153,8 @@ withdrawalSchema.pre('validate', function (next) {
         items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity })),
         sourceWarehouse: this.sourceWarehouse,
         destinationWarehouse: this.destinationWarehouse,
+        destinationStore: this.destinationStore,
+        destinationStore: this.destinationStore,
         requestedBy: this.requestedBy
     };
     this.securityHash = crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');

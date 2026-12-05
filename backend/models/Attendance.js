@@ -24,6 +24,7 @@ const attendanceSchema = new mongoose.Schema({
         fingerprintVerified: { type: Boolean, default: false },
         faceVerified: { type: Boolean, default: false },
         ipAddress: { type: String, default: null },
+        deviceKey: { type: String, default: null, select: false },
         method: { type: String, enum: ['fingerprint', 'face', 'manual', 'web', 'passkey'], default: 'fingerprint' },
         location: {
             latitude: Number,
@@ -39,11 +40,21 @@ const attendanceSchema = new mongoose.Schema({
         fingerprintVerified: { type: Boolean, default: false },
         faceVerified: { type: Boolean, default: false },
         ipAddress: { type: String, default: null },
+        deviceKey: { type: String, default: null, select: false },
+        location: {
+            latitude: Number,
+            longitude: Number
+        },
         method: { type: String, enum: ['fingerprint', 'face', 'manual', 'web', 'passkey'], default: 'fingerprint' }
     },
 
     // ============ Status ============
     status: { type: String, enum: ATTENDANCE_STATUS, default: 'absent', index: true },
+    latePermission: {
+        request: { type: mongoose.Schema.Types.ObjectId, ref: 'LeaveRequest', default: null },
+        allowedUntil: { type: String, default: null },
+        usedAt: { type: Date, default: null }
+    },
 
     // ============ Working hours ============
     workingHours: {
@@ -114,7 +125,7 @@ attendanceSchema.pre('save', function (next) {
 // ============================================================
 // Method: record clock in
 // ============================================================
-attendanceSchema.methods.recordClockIn = function ({ deviceId, deviceRef, fingerprintVerified, faceVerified, ipAddress, method, expectedStart }) {
+attendanceSchema.methods.recordClockIn = function ({ deviceId, deviceRef, fingerprintVerified, faceVerified, ipAddress, deviceKey, location, method, expectedStart }) {
     if (this.clockIn?.time) throw new Error('Already clocked in today');
 
     const now = new Date();
@@ -135,6 +146,8 @@ attendanceSchema.methods.recordClockIn = function ({ deviceId, deviceRef, finger
         fingerprintVerified: !!fingerprintVerified,
         faceVerified: !!faceVerified,
         ipAddress,
+        deviceKey: deviceKey || null,
+        location: location || undefined,
         method: method || 'fingerprint'
     };
 
@@ -148,7 +161,7 @@ attendanceSchema.methods.recordClockIn = function ({ deviceId, deviceRef, finger
 // ============================================================
 // Method: record clock out
 // ============================================================
-attendanceSchema.methods.recordClockOut = function ({ deviceId, deviceRef, fingerprintVerified, faceVerified, ipAddress, method, expectedEnd }) {
+attendanceSchema.methods.recordClockOut = function ({ deviceId, deviceRef, fingerprintVerified, faceVerified, ipAddress, deviceKey, location, method, expectedEnd }) {
     if (!this.clockIn?.time) throw new Error('Cannot clock out without clocking in');
     if (this.clockOut?.time) throw new Error('Already clocked out today');
 
@@ -170,6 +183,8 @@ attendanceSchema.methods.recordClockOut = function ({ deviceId, deviceRef, finge
         fingerprintVerified: !!fingerprintVerified,
         faceVerified: !!faceVerified,
         ipAddress,
+        deviceKey: deviceKey || null,
+        location: location || undefined,
         method: method || 'fingerprint'
     };
 

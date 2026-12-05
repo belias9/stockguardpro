@@ -61,7 +61,9 @@ const salarySchema = new mongoose.Schema({
         amount: { type: Number, required: true, min: 0 },
         date: { type: Date, required: true },
         reason: { type: String, default: '' },
-        approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+        status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'approved' },
+        approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        approvedByName: { type: String, default: '' }
     }],
     totalAdvances: { type: Number, default: 0 },
 
@@ -89,6 +91,7 @@ const salarySchema = new mongoose.Schema({
 
     // ============ Bonus approval ============
     bonusApproval: {
+        reason: { type: String, default: '', maxlength: 500 },
         addedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
         addedByName: { type: String, default: null },
         addedAt: { type: Date, default: null },

@@ -181,7 +181,8 @@ async function getStructureValueReport(req, query) {
     const match = { company: req.user.company, isActive: true };
 
     if (req.user.role === 'employer') {
-        if (branchId) match.branch = branchId;
+        if (req.branch) match.branch = req.branch;
+        else if (branchId) match.branch = branchId;
         if (warehouseId) match.warehouse = warehouseId;
         if (storeId) match.store = storeId;
     } else {
@@ -221,6 +222,7 @@ async function getStructureValueReport(req, query) {
         if (endDate) receiptMatch.createdAt.$lte = new Date(endDate);
     }
     if (req.user.role !== 'employer') receiptMatch.branch = req.user.branch;
+    else if (req.branch) receiptMatch.branch = req.branch;
     else if (branchId) receiptMatch.branch = branchId;
 
     const salesAgg = await Receipt.aggregate([
@@ -258,13 +260,14 @@ async function getCompanyValueReport(req) {
         throw { status: 403, message: 'Employer only' };
     }
 
+    const branchMatch = req.branch ? { branch: req.branch } : {};
     const inventoryValue = await Inventory.aggregate([
-        { $match: { company: req.user.company, isActive: true } },
+        { $match: { company: req.user.company, isActive: true, ...branchMatch } },
         { $group: { _id: null, total: { $sum: { $multiply: ['$quantity', '$unitCost'] } } } }
     ]);
 
     const sellingValue = await Inventory.aggregate([
-        { $match: { company: req.user.company, isActive: true } },
+        { $match: { company: req.user.company, isActive: true, ...branchMatch } },
         { $group: { _id: null, total: { $sum: { $multiply: ['$quantity', '$sellingPrice'] } } } }
     ]);
 

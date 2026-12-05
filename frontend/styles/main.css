@@ -19,4 +19,9 @@
 @import url('./components/sync-status-errors.css');
 @import url('./components/tutorial.css');
 @import url('./components/company-branding.css');
+@import url('./components/salary.css');
 .branch-switcher select { padding: 0.375rem 0.75rem; border-radius: var(--radius-md); border: 1px solid var(--border-color); font-size: 0.875rem; }
+.subscription-plan-card{min-width:0;overflow:hidden}
+.subscription-plan-card h2,.subscription-plan-card strong,.subscription-plan-card li{overflow-wrap:anywhere;word-break:break-word}
+.subscription-feature-list{display:flex;flex-wrap:wrap;gap:6px;line-height:1.5}
+.subscription-feature-list .badge{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word}

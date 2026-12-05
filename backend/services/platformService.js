@@ -1,6 +1,8 @@
 const PlatformPayment = require('../models/PlatformPayment');
 const Subscription = require('../models/Subscription');
 const PlatformAuditLog = require('../models/PlatformAuditLog');
+const PlatformSubscriptionHistory = require('../models/PlatformSubscriptionHistory');
+const { syncPlanFeaturesToCompanies } = require('./subscriptionFeatureService');
 
 async function writeAudit(req, fields) {
     await PlatformAuditLog.create({
@@ -8,6 +10,24 @@ async function writeAudit(req, fields) {
         actorRole: req.platformAdmin?.role || 'system',
         ipAddress: req.ip || null,
         ...fields
+    });
+}
+
+async function snapshotSubscription(req, subscription, action, reason = null) {
+    const plan = subscription.plan && typeof subscription.plan === 'object' ? subscription.plan : null;
+    return PlatformSubscriptionHistory.create({
+        company: subscription.company,
+        subscription: subscription._id,
+        plan: plan?._id || (plan ? null : subscription.plan) || null,
+        planName: plan?.name || '',
+        status: subscription.status,
+        billingCycle: subscription.billingCycle,
+        currency: subscription.currency,
+        startsAt: subscription.startedAt || subscription.trialStartedAt || null,
+        expiresAt: subscription.expiresAt || subscription.trialEndsAt || null,
+        actor: req.platformAdmin?._id || null,
+        reason: reason ? String(reason).trim().slice(0, 500) : null,
+        action
     });
 }
 
@@ -28,13 +48,13 @@ async function reviewPlatformPayment(req, paymentId, decision, reason = '') {
         if (!rejectionReason) throw Object.assign(new Error('A rejection reason is required'), { status: 400 });
         const reviewed = await PlatformPayment.findOneAndUpdate(
             { _id: payment._id, status: 'pending' },
-            { $set: { status: 'rejected', rejectionReason: rejectionReason.slice(0, 500), verifiedBy: req.platformAdmin._id, verifiedAt: new Date() } },
+            { $set: { status: 'rejected', rejectionReason: rejectionReason.slice(0, 500), verifiedBy: req.platformAdmin?._id || null, verifiedAt: new Date() } },
             { new: true, runValidators: true }
         );
         if (!reviewed) throw Object.assign(new Error('This platform payment has already been reviewed'), { status: 409 });
         await writeAudit(req, {
             action: 'PLATFORM_PAYMENT_REJECTED', targetType: 'platform_payment', targetId: String(reviewed._id),
-            company: reviewed.company, metadata: { status: reviewed.status, currency: reviewed.currency, reason: reviewed.rejectionReason }
+            company: reviewed.company, reason: reviewed.rejectionReason, metadata: { status: reviewed.status, currency: reviewed.currency }
         });
         return { payment: reviewed, subscription: null };
     }
@@ -47,18 +67,23 @@ async function reviewPlatformPayment(req, paymentId, decision, reason = '') {
     }
     if (!subscription.plan) throw Object.assign(new Error('Subscription plan is unavailable'), { status: 409 });
 
-    const expected = subscription.plan.prices?.[payment.currency]?.[subscription.billingCycle];
+    const selectedPlan = payment.requestedPlan ? await require('../models/SubscriptionPlan').findOne({ _id: payment.requestedPlan, active: true }) : subscription.plan;
+    if (!selectedPlan) throw Object.assign(new Error('Requested subscription plan is unavailable'), { status: 409 });
+    const billingCycle = payment.billingCycle || subscription.billingCycle;
+    const expected = selectedPlan.prices?.[payment.currency]?.[billingCycle];
     if (expected !== null && expected !== undefined && Number(expected) !== Number(payment.amount)) {
         throw Object.assign(new Error('Payment amount does not match the configured plan price'), { status: 400 });
     }
 
     const reviewed = await PlatformPayment.findOneAndUpdate(
         { _id: payment._id, status: 'pending' },
-        { $set: { status: 'verified', verifiedBy: req.platformAdmin._id, verifiedAt: new Date(), rejectionReason: null } },
+        { $set: { status: 'verified', verifiedBy: req.platformAdmin?._id || null, verifiedAt: new Date(), rejectionReason: null } },
         { new: true, runValidators: true }
     );
     if (!reviewed) throw Object.assign(new Error('This platform payment has already been reviewed'), { status: 409 });
 
+    subscription.plan = selectedPlan._id;
+    subscription.billingCycle = billingCycle;
     subscription.status = 'active';
     subscription.startedAt = subscription.startedAt || new Date();
     subscription.expiresAt = addBillingPeriod(new Date(), subscription.billingCycle);
@@ -74,14 +99,16 @@ async function reviewPlatformPayment(req, paymentId, decision, reason = '') {
         );
         throw error;
     }
+    if (selectedPlan._id) await syncPlanFeaturesToCompanies(selectedPlan._id, selectedPlan.features, selectedPlan.aiServices);
     await writeAudit(req, {
         action: 'PLATFORM_PAYMENT_VERIFIED', targetType: 'platform_payment', targetId: String(reviewed._id),
         company: reviewed.company, metadata: {
             status: reviewed.status, currency: reviewed.currency, amount: reviewed.amount,
-            subscriptionId: String(subscription._id), plan: subscription.plan.key, billingCycle: subscription.billingCycle
+            subscriptionId: String(subscription._id), plan: selectedPlan.key, billingCycle
         }
     });
+    await snapshotSubscription(req, subscription, 'PAYMENT_VERIFIED', `Platform payment ${reviewed.reference} verified`);
     return { payment: reviewed, subscription };
 }
 
-module.exports = { reviewPlatformPayment, writeAudit };
+module.exports = { reviewPlatformPayment, writeAudit, snapshotSubscription };

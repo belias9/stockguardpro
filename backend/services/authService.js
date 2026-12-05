@@ -7,23 +7,40 @@ const jwt = require('jsonwebtoken');
 const auditHelper = require('../utils/auditHelper');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
+const RefreshToken = require('../models/RefreshToken');
+const crypto = require('crypto');
 
-function generateTokens(user) {
+async function generateTokens(user, previousToken = null) {
+    const jti = crypto.randomUUID();
     const accessToken = jwt.sign(
         { id: user._id, role: user.role, companyId: user.company, branchId: user.branch || null },
         process.env.JWT_SECRET,
         { expiresIn: process.env.JWT_EXPIRE || '7d' }
     );
     const refreshToken = jwt.sign(
-        { id: user._id, type: 'refresh' },
+        { id: user._id, type: 'refresh', jti },
         process.env.JWT_REFRESH_SECRET,
         { expiresIn: process.env.JWT_REFRESH_EXPIRE || '30d' }
     );
+    const refreshHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
+    await RefreshToken.create({ user: user._id, tokenHash: refreshHash, jti, expiresAt: new Date(Date.now() + (parseDuration(process.env.JWT_REFRESH_EXPIRE || '30d'))) });
+    if (previousToken) {
+        await RefreshToken.updateOne({ tokenHash: crypto.createHash('sha256').update(previousToken).digest('hex'), revokedAt: null }, { $set: { revokedAt: new Date() } });
+    }
     return { accessToken, refreshToken };
 }
 
+function parseDuration(value) {
+    const match = String(value).match(/^(\d+)\s*(s|m|h|d)$/i);
+    if (!match) return 30 * 86400000;
+    const units = { s: 1000, m: 60000, h: 3600000, d: 86400000 };
+    return Number(match[1]) * units[match[2].toLowerCase()];
+}
+
 async function companyLogin(req, { name, password }) {
-    const company = await Company.findOne({ name }).select('+password');
+    const normalizedName = String(name || '').trim();
+    const escapedName = normalizedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const company = await Company.findOne({ name: new RegExp(`^${escapedName}$`, 'i') }).select('+password');
 
     if (!company) {
         throw { status: 401, message: 'Invalid company credentials' };
@@ -120,7 +137,7 @@ async function userLogin(req, { email, password, companyId }) {
     user.lastLoginIp = req.ip;
     await user.save();
 
-    const tokens = generateTokens(user);
+    const tokens = await generateTokens(user);
     const governanceCompany = user.role === 'employer' ? await Company.findById(user.company).select('primaryEmployer') : null;
     let mustAcknowledgePolicies = false;
     if (user.role === 'employee') {
@@ -138,6 +155,13 @@ async function userLogin(req, { email, password, companyId }) {
         result: { success: true, statusCode: 200 }
     });
 
+    const Branch = require('../models/Branch');
+    const Warehouse = require('../models/Warehouse');
+    const [managedBranches, managedWarehouses] = await Promise.all([
+        Branch.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+        Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
+    ]);
+
     return {
         ...tokens,
         user: {
@@ -151,6 +175,9 @@ async function userLogin(req, { email, password, companyId }) {
             activeRoles: user.activeRoles,
             employeeId: user.employeeId,
             branch: user.branch,
+            managedBranches,
+            managedWarehouses,
+            assignedWarehouses: user.assignedWarehouses || [],
             company: user.company,
             baseSalary: user.baseSalary
             ,employerPermissions: user.employerPermissions || [],
@@ -174,7 +201,15 @@ async function refreshToken(req, token) {
     if (!user || !user.isActive || user.accountClosed) {
         throw { status: 401, message: 'Account not accessible' };
     }
-    return generateTokens(user);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const stored = await RefreshToken.findOneAndUpdate(
+        { user: decoded.id, tokenHash, revokedAt: null, expiresAt: { $gt: new Date() } },
+        { $set: { revokedAt: new Date() } },
+        { new: true }
+    );
+    if (!stored) throw { status: 401, message: 'Refresh token has been revoked or already used' };
+    const tokens = await generateTokens(user);
+    return tokens;
 }
 
 async function registerCompany(req, { name, email, phone, password, address }) {
@@ -201,7 +236,7 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     company.primaryEmployer = employer._id;
     await company.save();
 
-    const tokens = generateTokens(employer);
+    const tokens = await generateTokens(employer);
 
     await auditHelper.log(req, {
         action: 'LOGIN',

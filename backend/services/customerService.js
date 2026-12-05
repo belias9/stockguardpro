@@ -5,6 +5,8 @@
 const Customer = require('../models/Customer');
 const CustomerOrder = require('../models/CustomerOrder');
 const auditHelper = require('../utils/auditHelper');
+const Receipt = require('../models/Receipt');
+const AccountingEntry = require('../models/AccountingEntry');
 
 // ============================================================
 // List customers
@@ -16,11 +18,13 @@ async function listCustomers(req) {
     const query = { company: req.user.company, isActive: true };
 
     if (req.user.role !== 'employer') {
-        if (req.user.activeRoles?.includes('manager') || req.user.activeRoles?.includes('sales')) {
+        if (req.user.activeRoles?.includes('manager') || req.user.activeRoles?.includes('sales') || req.user.activeRoles?.includes('cashier')) {
             query.branch = { $in: [req.user.branch, null] };
         } else {
             throw { status: 403, message: 'Not authorized to view customers' };
         }
+    } else if (req.branch) {
+        query.branch = req.branch;
     }
 
     if (search) {
@@ -54,11 +58,33 @@ async function listCustomers(req) {
 async function getCustomer(req, id) {
     const customer = await Customer.findOne({ _id: id, company: req.user.company });
     if (!customer) throw { status: 404, message: 'Customer not found' };
+    if (req.user.role !== 'employer' && customer.branch && String(customer.branch) !== String(req.user.branch)) throw { status: 403, message: 'Customer belongs to another branch' };
+    if (req.user.role === 'employer' && req.branch && String(customer.branch || '') !== String(req.branch)) throw { status: 403, message: 'Customer belongs to another branch' };
 
     const viewerRole = req.user.role === 'employer' ? 'employer'
         : (req.user.activeRoles?.includes('manager') ? 'manager' : 'sales');
 
-    return customer.toPublicJSON(viewerRole);
+    const receiptQuery = { company: req.user.company, $or: [{ 'customer.phone': customer.phone }, { 'customer.name': customer.name }], status: { $nin: ['cancelled', 'refunded'] } };
+    if (req.user.role !== 'employer') receiptQuery.branch = req.user.branch;
+    else if (req.branch) receiptQuery.branch = req.branch;
+    const credit = await Receipt.aggregate([{ $match: receiptQuery }, { $match: { paymentMethod: 'credit' } }, { $group: { _id: null, total: { $sum: '$totalAmount' }, count: { $sum: 1 } } }]);
+    const escapedName = String(customer.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const paymentQuery = { company: req.user.company, type: 'credit_payment', status: 'approved', counterparty: { $regex: `^${escapedName}$`, $options: 'i' } };
+    if (req.user.role !== 'employer') paymentQuery.branch = req.user.branch;
+    else if (req.branch) paymentQuery.branch = req.branch;
+    const payments = await AccountingEntry.aggregate([{ $match: paymentQuery }, { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }]);
+    const creditSales = credit[0]?.total || 0;
+    const creditPayments = payments[0]?.total || 0;
+    const receipts = await Receipt.find({
+        ...receiptQuery
+    }).sort({ createdAt: -1 }).limit(500);
+    return {
+        ...customer.toPublicJSON(viewerRole),
+        creditSales, creditPayments,
+        outstandingDebt: Math.max(0, creditSales - creditPayments),
+        creditTransactionCount: credit[0]?.count || 0,
+        receipts: receipts.map(receipt => receipt.toPublicJSON(viewerRole))
+    };
 }
 
 // ============================================================
@@ -91,6 +117,32 @@ async function createCustomer(req, data) {
     });
 
     return customer.toPublicJSON('sales');
+}
+
+// Receipts can be created without first opening the Customer screen. Keep the
+// customer record company-scoped and idempotent so repeated purchases update
+// one profile instead of creating duplicates.
+async function upsertFromReceipt(req, data, amount, orderDate = new Date()) {
+    const name = String(data?.name || '').trim();
+    const phone = String(data?.phone || '').trim();
+    if (!name && !phone) return null;
+
+    const query = { company: req.user.company };
+    if (phone) query.phone = phone;
+    else query.name = name;
+    let customer = await Customer.findOne(query);
+    if (!customer) {
+        // The model historically requires a phone. A stable placeholder keeps
+        // name-only walk-in details usable without weakening that constraint.
+        const storedPhone = phone || `NO_PHONE_${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 70)}_${String(req.user.company).slice(-6)}`;
+        customer = new Customer({ company: req.user.company, branch: req.user.branch || null, name: name || phone, phone: storedPhone, createdBy: req.user._id });
+    } else if (name && (!customer.name || customer.name === 'Walk-in Customer')) {
+        customer.name = name;
+    }
+    customer.recordOrder(Number(amount) || 0);
+    customer.lastOrderAt = orderDate;
+    await customer.save();
+    return customer;
 }
 
 // ============================================================
@@ -281,5 +333,5 @@ async function rejectOrder(req, id, reason) {
 
 module.exports = {
     listCustomers, getCustomer, createCustomer, updateCustomer,
-    addConversation, listOrders, createOrder, approveOrder, rejectOrder
+    upsertFromReceipt, addConversation, listOrders, createOrder, approveOrder, rejectOrder
 };

@@ -4,6 +4,7 @@
  * In prod: uses Nodemailer with SMTP
  */
 const logger = require('./logger');
+const { getPlatformName } = require('../services/platformBrandingService');
 
 let nodemailer = null;
 let transporter = null;
@@ -36,6 +37,11 @@ function initTransporter() {
 
 async function send({ to, subject, html, text }) {
     const t = initTransporter();
+    const platformName = await getPlatformName();
+    subject = String(subject || '').replaceAll('StockGuardPro', platformName);
+    const htmlPlatformName = platformName.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+    html = String(html || '').replaceAll('StockGuardPro', htmlPlatformName);
+    text = String(text || html.replace(/<[^>]*>/g, '')).replaceAll('StockGuardPro', platformName);
     
     // Dev mode or not configured → log to console
     if (!t) {
@@ -53,11 +59,11 @@ async function send({ to, subject, html, text }) {
     
     try {
         const info = await t.sendMail({
-            from: `"${process.env.SMTP_FROM_NAME || 'StockGuardPro'}" <${process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER}>`,
+            from: `"${platformName || process.env.SMTP_FROM_NAME || 'StockGuardPro'}" <${process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER}>`,
             to,
             subject,
             html,
-            text: text || html.replace(/<[^>]*>/g, '')
+            text
         });
         logger.info('[Email] Sent', { to, messageId: info.messageId });
         return { success: true, messageId: info.messageId };

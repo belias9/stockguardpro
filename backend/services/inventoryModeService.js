@@ -102,12 +102,20 @@ async function recordCount(req, auditId, data) {
     });
     if (!audit) throw { status: 404, message: 'Active audit not found' };
 
-    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('stock')) {
-        throw { status: 403, message: 'Only stock personnel can count' };
+    const canCount = req.user.role === 'employer' || req.user.activeRoles?.some(role => ['stock', 'main_stock', 'sales', 'manager'].includes(role));
+    if (!canCount) {
+        throw { status: 403, message: 'Only assigned stock or sales personnel can count' };
     }
 
     if (req.user.role !== 'employer' && audit.branch.toString() !== req.user.branch.toString()) {
         throw { status: 403, message: 'You can only count in your branch' };
+    }
+
+    // Stock assistants may count only warehouses assigned to their account.
+    // Main stock, managers, sales staff and employers retain their branch scope.
+    if (req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('manager')) {
+        const assigned = (req.user.warehouseIds || []).map(id => String(id));
+        if (!assigned.includes(String(audit.warehouse))) throw { status: 403, message: 'This warehouse is not assigned to you' };
     }
 
     try {
@@ -196,14 +204,13 @@ async function completeAudit(req, id) {
         throw { status: 403, message: 'Not authorized' };
     }
 
-    // Require all items counted
+    // Completion is allowed even when some items were not counted. Counted
+    // items are applied; uncounted items retain their system quantities.
     const uncounted = audit.items.filter(i => i.actualCount === null);
-    if (uncounted.length > 0) {
-        throw { status: 400, message: `${uncounted.length} item(s) not yet counted` };
-    }
 
     // Apply actual counts to inventory
     for (const item of audit.items) {
+        if (item.actualCount === null) continue;
         const inv = await Inventory.findById(item.inventoryItem);
         if (!inv) continue;
 

@@ -6,20 +6,42 @@ const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
 const Inventory = require('../models/Inventory');
 const auditHelper = require('../utils/auditHelper');
-const { nextSequence, alphaCode } = require('./sequenceService');
+const User = require('../models/User');
+const { nextNamedCode } = require('./sequenceService');
+const { assertPlanLimit } = require('./subscriptionFeatureService');
+
+function warehouseServesBranch(warehouse, branchId) {
+    return String(warehouse?.branch?._id || warehouse?.branch) === String(branchId) ||
+        (!!warehouse?.isCentral && (warehouse.servedBranches || []).some(id => String(id?._id || id) === String(branchId)));
+}
+
+async function validateServedBranches(company, primaryBranch, isCentral, branchIds = []) {
+    if (!isCentral) return [];
+    if (!Array.isArray(branchIds)) throw Object.assign(new Error('Select the branches served by this central warehouse'), { status: 400 });
+    const ids = [...new Set(branchIds.map(String).filter(id => id && id !== String(primaryBranch)))];
+    if (!ids.length) throw Object.assign(new Error('A central warehouse must serve at least one additional branch'), { status: 400 });
+    const branches = await Branch.find({ _id: { $in: ids }, company, isActive: true }).select('_id').lean();
+    if (branches.length !== ids.length) throw Object.assign(new Error('Every served branch must be active and belong to this company'), { status: 400 });
+    return ids;
+}
 
 async function listWarehouses(req) {
     const { branchId, page = 1, limit = 50, isActive } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
-    if (branchId) query.branch = branchId;
+    let scopedBranch = null;
+    if (req.user.role !== 'employer') scopedBranch = req.user.branch;
+    else scopedBranch = req.branch || branchId || null;
+    if (req.user.role !== 'employer' && branchId && String(branchId) !== String(req.user.branch)) throw { status: 403, message: 'Managers can only view warehouses in their own branch' };
+    if (scopedBranch) query.$or = [{ branch: scopedBranch }, { isCentral: true, servedBranches: scopedBranch }];
     if (isActive !== undefined) query.isActive = isActive === 'true';
 
     const warehouses = await Warehouse.find(query)
         .populate('branch', 'name code type')
+        .populate('servedBranches', 'name code')
         .populate('manager', 'firstName lastName email')
-        .sort({ createdAt: -1 })
+        .sort({ name: 1, code: 1 })
         .skip(skip)
         .limit(parseInt(limit));
 
@@ -34,7 +56,7 @@ async function listWarehouses(req) {
 }
 
 async function getWarehouse(req, id) {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company })
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] } : {}) })
         .populate('branch', 'name code type')
         .populate('manager', 'firstName lastName email');
 
@@ -49,14 +71,17 @@ async function getWarehouse(req, id) {
 }
 
 async function createWarehouse(req, data) {
+    await assertPlanLimit(req.user.company, 'warehouses');
     const { name, branchId, address, managerId, isDefault } = data;
-    const code = String(data.code || '').trim().toUpperCase() || `WH${alphaCode(await nextSequence(req.user.company, 'warehouse'), 3)}`;
+    const code = String(data.code || '').trim().toUpperCase() || await nextNamedCode(Warehouse, 'code', req.user.company, 'warehouse', name, 'WHR');
 
     if (!branchId) throw { status: 400, message: 'Branch is required' };
 
     // Verify branch
     const branch = await Branch.findOne({ _id: branchId, company: req.user.company });
     if (!branch) throw { status: 404, message: 'Branch not found' };
+    const isCentral = data.isCentral === true || data.isCentral === 'true';
+    const servedBranches = await validateServedBranches(req.user.company, branchId, isCentral, data.servedBranchIds || []);
 
     // Check unique code in company
     const existing = await Warehouse.findOne({
@@ -68,6 +93,8 @@ async function createWarehouse(req, data) {
     const warehouse = await Warehouse.create({
         company: req.user.company,
         branch: branchId,
+        isCentral,
+        servedBranches,
         name,
         code: code.toUpperCase(),
         address: address || {},
@@ -104,7 +131,9 @@ async function updateWarehouse(req, id, data) {
         name: warehouse.name,
         code: warehouse.code,
         isDefault: warehouse.isDefault,
-        isActive: warehouse.isActive
+        isActive: warehouse.isActive,
+        isCentral: warehouse.isCentral,
+        servedBranches: warehouse.servedBranches
     };
 
     if (data.code && data.code.toUpperCase() !== warehouse.code) {
@@ -121,6 +150,11 @@ async function updateWarehouse(req, id, data) {
     if (data.address !== undefined) warehouse.address = data.address;
     if (data.managerId !== undefined) warehouse.manager = data.managerId || null;
     if (data.isActive !== undefined) warehouse.isActive = data.isActive;
+    if (data.isCentral !== undefined || data.servedBranchIds !== undefined) {
+        const isCentral = data.isCentral === undefined ? warehouse.isCentral : data.isCentral === true || data.isCentral === 'true';
+        warehouse.isCentral = isCentral;
+        warehouse.servedBranches = await validateServedBranches(req.user.company, warehouse.branch, isCentral, data.servedBranchIds === undefined ? warehouse.servedBranches : data.servedBranchIds);
+    }
 
     if (data.isDefault === true && !warehouse.isDefault) {
         // Clear other defaults in this branch
@@ -172,4 +206,16 @@ async function deactivateWarehouse(req, id) {
     return warehouse;
 }
 
-module.exports = { listWarehouses, getWarehouse, createWarehouse, updateWarehouse, deactivateWarehouse };
+async function assignManager(req, id, managerId) {
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isActive: true });
+    if (!warehouse) throw { status: 404, message: 'Warehouse not found' };
+    const manager = await User.findOne({ _id: managerId, company: req.user.company, role: 'employee', isActive: true, activeRoles: { $in: ['manager', 'stock', 'main_stock'] }, branch: warehouse.branch });
+    if (!manager) throw { status: 400, message: 'Choose an active manager or stock employee from this branch' };
+    warehouse.manager = manager._id;
+    if (!manager.assignedWarehouses.some(id => String(id) === String(warehouse._id))) manager.assignedWarehouses.push(warehouse._id);
+    await Promise.all([warehouse.save(), manager.save()]);
+    await auditHelper.log(req, { action: 'WAREHOUSE_MANAGER_ASSIGN', entityType: 'Warehouse', entityId: warehouse._id, entityName: warehouse.name, changes: { managerId: manager._id } });
+    return warehouse.populate([{ path: 'branch', select: 'name code' }, { path: 'manager', select: 'firstName lastName email employeeId activeRoles' }]);
+}
+
+module.exports = { listWarehouses, getWarehouse, createWarehouse, updateWarehouse, deactivateWarehouse, assignManager, warehouseServesBranch, validateServedBranches };

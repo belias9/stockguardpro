@@ -94,12 +94,15 @@ class ReportsPage {
                         <div class="stat-content"><div class="stat-value">${(sales.profitMargin || 0).toFixed(1)}%</div><div class="stat-label">Margin</div></div>
                     </div>
                 </div>
+                <div class="card mt-3"><div class="card-header"><h4><i class="fas fa-chart-pie"></i> Performance charts</h4></div><div class="card-body"><div class="grid-2 gap-3">${this.bar('Sales', sales.totalSold, Math.max(1, sales.totalSold), true)}${this.bar('Profit', sales.profit, Math.max(1, sales.totalSold), true)}${this.bar('Margin', sales.profitMargin, 100, false)}${this.bar('Transactions', sales.transactionCount, Math.max(1, sales.transactionCount), false)}</div>${this.pie('Sales composition',[['Profit',sales.profit],['Cost',Math.max(0,(sales.totalSold||0)-(sales.profit||0))]])}</div></div>
             `;
         } catch (err) {
             document.getElementById('structure-value').innerHTML = ui.errorState(err.message);
             document.getElementById('sales-summary').innerHTML = ui.errorState(err.message);
         }
     }
+    bar(label, value, max, money) { const pct=Math.min(100,Math.max(0,Number(value||0)/Math.max(1,Number(max||1))*100)); return `<div><div class="flex justify-between"><span>${label}</span><strong>${money?ui.formatCurrency(value||0):`${Number(value||0).toFixed(1)}${label==='Margin'?'%':''}`}</strong></div><div style="height:10px;background:#e8edf5;border-radius:8px;overflow:hidden;margin-top:6px"><div style="height:100%;width:${pct}%;background:#159447"></div></div></div>`; }
+    pie(title, values) { const colors=['#159447','#165dca']; const total=values.reduce((s,x)=>s+Number(x[1]||0),0); let cursor=0; const stops=values.map((x,i)=>{const start=cursor/Math.max(1,total)*360;cursor+=Number(x[1]||0);return `${colors[i%colors.length]} ${start}deg ${cursor/Math.max(1,total)*360}deg`;}).join(','); return `<div class="mt-3"><strong>${title}</strong><div style="display:flex;align-items:center;gap:16px;margin-top:8px"><div style="width:120px;height:120px;border-radius:50%;background:conic-gradient(${stops||'#e8edf5 0 360deg'});box-shadow:inset 0 0 0 30px #fff"></div><div>${values.map((x,i)=>`<div style="color:${colors[i%colors.length]}">● <span style="color:inherit">${x[0]}: ${ui.formatCurrency(x[1]||0)}</span></div>`).join('')}</div></div></div>`; }
 }
 
 const pageReports = new ReportsPage();

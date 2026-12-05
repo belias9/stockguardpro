@@ -8,7 +8,7 @@ const Warehouse = require('../../../models/Warehouse');
 router.use(protect);
 router.get('/options', authorizeFunction('shop_buyer', 'manager'), async (req, res, next) => {
     try {
-        const warehouses = await Warehouse.find({ company: req.user.company, branch: req.user.branch, isActive: true }).select('_id name code branch').sort({ name: 1 });
+        const warehouses = await Warehouse.find({ company: req.user.company, isActive: true, $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] }).populate('branch', 'name code').select('_id name code branch isCentral servedBranches').sort({ name: 1 });
         res.json({ success: true, warehouses });
     } catch (err) { next(err); }
 });
@@ -18,12 +18,12 @@ const validate = (req, res, next) => {
     next();
 };
 
-router.get('/', authorizeFunction('shop_buyer', 'stock', 'manager'), async (req, res, next) => {
+router.get('/', authorizeFunction('shop_buyer', 'stock', 'manager', 'cashier'), async (req, res, next) => {
     try { res.json({ success: true, ...(await preRecordService.listPreRecords(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/:id', authorizeFunction('shop_buyer', 'stock', 'manager'), async (req, res, next) => {
+router.get('/:id', authorizeFunction('shop_buyer', 'stock', 'manager', 'cashier'), async (req, res, next) => {
     try { res.json({ success: true, preRecord: await preRecordService.getPreRecord(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
@@ -51,6 +51,11 @@ router.put('/:id/reject', authorizeFunction('stock', 'manager'), authorizeMainSt
     body('reason').notEmpty()
 ], validate, async (req, res, next) => {
     try { res.json({ success: true, preRecord: await preRecordService.rejectPreRecord(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/cancel', authorizeFunction('shop_buyer'), async (req, res, next) => {
+    try { res.json({ success: true, preRecord: await preRecordService.cancelPreRecord(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 

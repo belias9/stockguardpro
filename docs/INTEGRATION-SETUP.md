@@ -39,12 +39,14 @@ Provider account creation, verification and billing are handled by those provide
 
 1. Install Node.js 22.3 or newer and MongoDB 6 or newer (or create a MongoDB Atlas cluster).
 2. From `backend`, install packages with `npm install`.
-3. Copy `.env.example` to `.env`; set a database URI and two different random secrets for `JWT_SECRET` and `JWT_REFRESH_SECRET` (at least 32 random characters each). Set a separate `PLATFORM_JWT_SECRET` for platform administration. Provision the first Super Admin only with `npm run provision:platform-admin`, then remove the bootstrap password variables. Super Admin is not a company employer account.
+3. Copy `.env.example` to `.env`; set a database URI and two different random secrets for `JWT_SECRET` and `JWT_REFRESH_SECRET` (at least 32 random characters each). Set a separate `PLATFORM_JWT_SECRET` for platform administration. Provision the first Analytics Administrator only with `npm run provision:platform-admin`, then remove the bootstrap password variables. The Analytics Administrator is not a company employer account.
 4. Start MongoDB, then run `npm run dev` from `backend`.
-5. Serve `frontend/` from a local web server such as VS Code Live Server. The default local API and Socket.IO address is `http://localhost:5000`.
+5. The backend serves the existing frontend and API together. Open `http://localhost:5000` after starting it; the Analytics Administration console is at `http://localhost:5000/platform.html`.
 6. Check `GET /api/health` and confirm a test company can sign in before connecting external services.
 
 Never use default secrets or development CORS settings in production. Deploy frontend and API behind HTTPS on the same trusted origin where possible. Configure `CLIENT_URL` for the real frontend origin.
+
+To provision the Analytics Administrator locally, set a unique `PLATFORM_JWT_SECRET` (at least 32 characters) and one-time `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_NAME`, and `PLATFORM_ADMIN_PASSWORD` in `backend/.env`. Run `npm run provision:platform-admin` once from `backend/`, then remove the bootstrap password from the environment. Open `http://localhost:5000/platform.html` and use the provisioned platform account. Company Employer accounts do not work there.
 
 ## 2. MongoDB
 
@@ -73,9 +75,12 @@ Password reset and verification flows need a configured email provider. The curr
 
 ## 6. Attendance hardware
 
-Employee phones support WebAuthn passkey enrollment and attendance. Set `WEBAUTHN_RP_ID` to the production site hostname and `WEBAUTHN_ORIGIN` to its exact HTTPS origin. The phone OS may verify with fingerprint, face unlock, PIN, or device passcode; the website never gets the biometric itself. Local development derives its expected origin from the browser request.
+In Employer → Attendance, register a shared phone or biometric terminal, choose the branches it may serve, then enter an employee ID and start that employee's enrollment.
 
-Physical biometric terminals can be registered as `biometric_reader`. Integrate the manufacturer's trusted SDK/agent to call `/api/attendance/device-event` over HTTPS with the device ID, one-time API key, employee ID, event ID, event type, and capture timestamp. Configure a specific branch before registering. The terminal/vendor must authenticate its own match and must protect the API key. Do not send raw biometric templates to this app.
+- **Shared phone without a terminal:** enrollment creates a WebAuthn passkey credential against the selected employee account. At `/attendance-kiosk.html?device=DEVICE_ID`, staff enter that employee ID and use the phone's local verification. Set `WEBAUTHN_RP_ID` to the production site hostname and `WEBAUTHN_ORIGIN` to its exact HTTPS origin. The browser never receives or stores a fingerprint/face template. The phone returns only a device-user-verified result; it cannot identify which person’s fingerprint was used. Any biometric enrolled in that phone’s OS may unlock its local credentials, so this mode is a convenience check and must not be treated as person-specific biometric attendance proof.
+- **Biometric terminal:** the vendor adapter should poll `GET /api/attendance/terminal/enrollments?deviceId=...` with `X-Device-Key`, perform its local person-specific capture, then report `POST /api/attendance/terminal/enrollments/:id/result` with the device key. Attendance events go to `POST /api/attendance/device-event` and must include the matched employee Mongo ID, event ID, event time, selected allowed branch, and `fingerprint` or `face` modality. Templates stay on the terminal; the API key is shown only once at device registration. HTTPS is required outside localhost.
+
+Terminal enrollment and event behavior varies by manufacturer. The app supplies the tenant-scoped request queue, branch restrictions, device-key verification, and event API; an adapter for the selected vendor is still required. Do not send raw biometric templates to this app.
 
 For WhatsApp group analysis, configure the Meta webhook URL and app secret, then in employer Settings provide the provider phone-number ID and exact monitored group IDs. The webhook only processes verified incoming events that explicitly include a group ID and whose number/group are configured. Provider group delivery support varies by account/product; the app cannot make WhatsApp deliver events the provider does not send. Tell participants before enabling monitoring.
 

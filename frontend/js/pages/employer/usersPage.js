@@ -2,11 +2,12 @@
     constructor() { this.users = []; this.branches = []; this.warehouses = []; }
 
     async render(container) {
+        const manager = auth.user?.role !== 'employer';
         container.innerHTML = `
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-users"></i> Employees & Roles</h3>
-                    <button class="btn btn-primary" onclick="pageUsers.showCreate()"><i class="fas fa-user-plus"></i> New User</button>
+                    ${manager ? '<span class="text-secondary">Assign roles and warehouses in your branch</span>' : '<button class="btn btn-primary" onclick="pageUsers.showCreate()"><i class="fas fa-user-plus"></i> New User</button>'}
                 </div>
                 <div class="card-body"><div id="users-table">${ui.loader()}</div></div>
             </div>`;
@@ -41,15 +42,13 @@
             { key: 'isMainStock', label: 'Stock role', format: (v, row) => row.activeRoles?.includes('stock') ? (v ? 'Main Stock Personnel' : 'Stock Personnel') : '-' },
             { key: 'branch', label: 'Branch', format: v => v?.name || '-' }
         ];
-        const actions = [
-            { icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageUsers.showEdit' },
-            { icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageUsers.confirmDeactivate' }
-        ];
+        const actions = [{ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageUsers.showEdit' }];
+        if (auth.user?.role === 'employer') actions.push({ icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageUsers.confirmDeactivate' });
         c.innerHTML = ui.generateTable(headers, this.users, { actions });
     }
 
     showCreate() {
-        const fn = ['manager','cashier','shop_buyer','stock','sales','accounting','none'];
+        const fn = ['manager','cashier','shop_buyer','stock','main_stock','sales','accounting','none'];
         const content = `
             <form id="uc-form">
                 <div class="grid-2 gap-3">
@@ -82,7 +81,7 @@
                         ${fn.map(f => `<label class="flex items-center gap-1 text-sm"><input type="checkbox" class="uc-fn" value="${f}"> ${f.replace('_', ' ')}</label>`).join('')}
                     </div>
                 </div>
-                <div class="form-group"><label><input type="checkbox" id="uc-main-stock"> Designate as Main Stock Personnel</label><small class="text-muted d-block">Requires the stock function. Only one employee per branch is designated at a time.</small></div>
+                <div class="form-group"><label><input type="checkbox" id="uc-main-stock"> Designate as Main Stock Personnel</label><small class="text-muted d-block">Requires the stock function. Multiple Main Stock Personnel may be assigned to the same branch.</small></div>
                 <div class="form-group"><label>Base Salary</label><input type="number" id="uc-salary" min="0" step="1" value="0"></div>
                 <div class="form-group"><label>Assigned Warehouses (manager / stock personnel)</label><div class="flex flex-wrap gap-2">${this.warehouses.map(w => `<label class="text-sm"><input type="checkbox" class="uc-wh" value="${w._id}"> ${w.name} (${w.code})</label>`).join('')}</div></div>
             </form>`;
@@ -111,7 +110,7 @@
         if (role === 'employee' && (!branchId || !roles.length)) {
             ui.showToast('warning', 'Validation', 'Employee needs branch + at least one role'); return;
         }
-        if (isMainStock && !roles.includes('stock')) { ui.showToast('warning', 'Stock function required', 'Select the stock function before designating Main Stock Personnel'); return; }
+        if (isMainStock && !roles.includes('stock') && !roles.includes('main_stock')) { ui.showToast('warning', 'Main stock role required', 'Select stock or main_stock before designating Main Stock Personnel'); return; }
 
         try {
             await usersApi.create({
@@ -130,7 +129,7 @@
         const u = this.users[index];
         if (!u) return;
         this.editingId = u.id || u._id;
-        const allRoles = ['manager','cashier','shop_buyer','stock','sales','accounting'];
+        const allRoles = ['manager','cashier','shop_buyer','stock','main_stock','sales','accounting'];
         const assigned = u.roles || [];
         const active = u.activeRoles || [];
         const content = `
@@ -161,7 +160,7 @@
 
             <div class="form-group mt-3">
                 <label><input type="checkbox" id="ue-main" ${u.isMainStock ? 'checked' : ''}> Designate as Main Stock Personnel</label>
-                <small class="text-muted d-block">Main Stock Personnel can confirm purchases and change stock quantities. Other Stock Personnel can view stock only. One designation is kept per branch.</small>
+                <small class="text-muted d-block">Main Stock Personnel can confirm purchases and change stock quantities. Other Stock Personnel can view stock only.</small>
             </div>`;
         const footer = `
             <button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>

@@ -14,11 +14,15 @@ router.get('/options', async (req, res, next) => {
         const Branch = require('../../../models/Branch');
         const Warehouse = require('../../../models/Warehouse');
         const company = req.user.company;
-        const [branches, warehouses] = await Promise.all([
+        const Store = require('../../../models/Store');
+        const selectedBranch = req.branch || (req.user.role === 'employer' ? null : req.user.branch);
+        const warehouseScope = { company, isActive: true, ...(selectedBranch ? { $or: [{ branch: selectedBranch }, { isCentral: true, servedBranches: selectedBranch }] } : {}) };
+        const [branches, warehouses, stores] = await Promise.all([
             Branch.find({ company, isActive: true }).select('_id name code type').sort({ name: 1 }),
-            Warehouse.find({ company, isActive: true, ...(req.user.role === 'employer' ? {} : { branch: req.user.branch }) }).populate('branch', 'name code').select('_id name code branch isDefault').sort({ name: 1 })
+            Warehouse.find(warehouseScope).populate('branch', 'name code').populate('servedBranches', 'name code').select('_id name code branch isDefault isCentral servedBranches').sort({ name: 1 }),
+            Store.find({ company, isActive: true, ...(req.branch ? { branch: req.branch } : (req.user.role === 'employer' ? {} : { branch: req.user.branch })) }).populate('branch', 'name code').select('_id name code branch').sort({ name: 1 })
         ]);
-        res.json({ success: true, branches, warehouses });
+        res.json({ success: true, branches, warehouses, stores });
     } catch (err) { next(err); }
 });
 
@@ -47,7 +51,7 @@ router.post('/', authorizeFunction('sales', 'manager', 'stock'), [
     body('items').isArray({ min: 1 }).withMessage('At least one item'),
     body('sourceWarehouseId').notEmpty().withMessage('Source warehouse required'),
     body('destinationBranchId').notEmpty().withMessage('Destination branch required'),
-    body('transferType').isIn(['store_to_warehouse', 'warehouse_to_warehouse', 'branch_to_branch'])
+    body('transferType').isIn(['store_to_warehouse', 'warehouse_to_store', 'warehouse_to_warehouse', 'branch_to_branch'])
 ], validate, async (req, res, next) => {
     try { res.status(201).json({ success: true, withdrawal: await withdrawalService.createWithdrawal(req, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }

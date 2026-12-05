@@ -17,12 +17,7 @@ router.get('/', async (req, res, next) => {
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/:id', async (req, res, next) => {
-    try { res.json({ success: true, customer: await customerService.getCustomer(req, req.params.id) }); }
-    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
-});
-
-router.post('/', authorizeFunction('sales', 'manager'), [
+router.post('/', authorizeFunction('sales', 'manager', 'cashier'), [
     body('name').notEmpty(),
     body('phone').notEmpty()
 ], validate, async (req, res, next) => {
@@ -30,12 +25,15 @@ router.post('/', authorizeFunction('sales', 'manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.put('/:id', authorizeFunction('sales', 'manager'), async (req, res, next) => {
+router.put('/:id', authorizeFunction('sales', 'manager', 'cashier'), async (req, res, next) => {
     try { res.json({ success: true, customer: await customerService.updateCustomer(req, req.params.id, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.post('/:id/conversation', authorizeFunction('sales', 'manager'), [
+// Keep the orders collection route before /:id so "orders" is not treated as
+// a customer id.
+
+router.post('/:id/conversation', authorizeFunction('sales', 'manager', 'cashier'), [
     body('type').isIn(['incoming', 'outgoing']),
     body('message').notEmpty()
 ], validate, async (req, res, next) => {
@@ -44,7 +42,7 @@ router.post('/:id/conversation', authorizeFunction('sales', 'manager'), [
 });
 
 // Orders
-router.get('/orders/list', authorizeFunction('sales', 'manager'), async (req, res, next) => {
+router.get('/orders/list', authorizeFunction('sales', 'manager', 'cashier'), async (req, res, next) => {
     try { res.json({ success: true, ...(await customerService.listOrders(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
@@ -66,6 +64,11 @@ router.put('/orders/:id/reject', authorizeFunction('manager'), [
     body('reason').notEmpty()
 ], validate, async (req, res, next) => {
     try { res.json({ success: true, order: await customerService.rejectOrder(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.get('/:id', async (req, res, next) => {
+    try { res.json({ success: true, customer: await customerService.getCustomer(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 

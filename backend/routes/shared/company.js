@@ -5,6 +5,7 @@ const Company = require('../../models/company');
 const auditHelper = require('../../utils/auditHelper');
 const User = require('../../models/User');
 const Customization = require('../../models/Customization');
+const PlatformSetting = require('../../models/PlatformSetting');
 
 // Company name and logo are non-sensitive tenant branding needed by every
 // authenticated role for the application shell.
@@ -25,22 +26,54 @@ router.get('/branding', protect, async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+router.get('/access-settings', protect, async (req, res, next) => {
+    try {
+        const company = await Company.findById(req.user.company).select('settings.managerAccess').lean();
+        res.json({ success: true, managerAccess: company?.settings?.managerAccess || { warehouses: false, users: false, taskPermissions: false, applications: false } });
+    } catch (err) { next(err); }
+});
+
+router.get('/languages', protect, async (req, res, next) => {
+    try {
+        const settings = await PlatformSetting.findOne({ key: 'global' }).select('defaultLanguage supportedLanguages translations').lean();
+        res.json({ success: true, defaultLanguage: settings?.defaultLanguage || 'en', supportedLanguages: settings?.supportedLanguages || ['en', 'fr'], translations: settings?.translations || {} });
+    } catch (err) { next(err); }
+});
+
 router.use(protect, authorize('employer'));
 
 router.get('/profile', async (req, res, next) => {
     try {
         const company = await Company.findById(req.user.company);
         if (!company) return res.status(404).json({ success: false, error: 'Not found' });
-        res.json({ success: true, company });
+        const result = company.toObject();
+        if (req.branch) {
+            const Branch = require('../../models/Branch');
+            const branch = await Branch.findOne({ _id: req.branch, company: req.user.company, isActive: true }).select('name code settings').lean();
+            if (!branch) return res.status(403).json({ success: false, error: 'Selected branch is not available' });
+            result.settings = { ...result.settings, ...(branch.settings?.overrides || {}) };
+            result.branchContext = { id: branch._id, name: branch.name, code: branch.code };
+        }
+        res.json({ success: true, company: result });
     } catch (err) { next(err); }
 });
 
 router.put('/profile', async (req, res, next) => {
     try {
-        const { name, email, phone, address } = req.body;
-        const company = await Company.findByIdAndUpdate(req.user.company, {
-            name, email, phone, address, updatedAt: Date.now()
-        }, { new: true });
+        const company = await Company.findById(req.user.company);
+        if (!company) return res.status(404).json({ success: false, error: 'Company not found' });
+        if (req.body.name !== undefined) company.name = String(req.body.name).trim();
+        if (req.body.email !== undefined) {
+            const email = String(req.body.email).trim().toLowerCase();
+            if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ success: false, error: 'Valid company email required' });
+            const duplicate = await Company.findOne({ email, _id: { $ne: company._id } }).select('_id');
+            if (duplicate) return res.status(409).json({ success: false, error: 'Company email is already in use' });
+            company.email = email;
+        }
+        if (req.body.phone !== undefined) company.phone = String(req.body.phone).trim();
+        if (req.body.address !== undefined) company.address = { ...company.address?.toObject?.(), ...req.body.address };
+        company.updatedAt = Date.now();
+        await company.save();
         await auditHelper.log(req, { action: 'UPDATE', entityType: 'Company', entityId: company._id, entityName: company.name });
         res.json({ success: true, company });
     } catch (err) { next(err); }
@@ -51,10 +84,38 @@ router.put('/settings', async (req, res, next) => {
         const input = req.body.settings || {};
         const company = await Company.findById(req.user.company);
         if (!company) return res.status(404).json({ success: false, error: 'Company not found' });
-        const set = (key, value) => { if (value !== undefined) company.set(`settings.${key}`, value); };
+        let branch = null;
+        if (req.branch) {
+            const Branch = require('../../models/Branch');
+            branch = await Branch.findOne({ _id: req.branch, company: req.user.company, isActive: true });
+            if (!branch) return res.status(403).json({ success: false, error: 'Selected branch is not available' });
+            if (!branch.settings) branch.settings = {};
+            if (!branch.settings.overrides || typeof branch.settings.overrides !== 'object') branch.settings.overrides = {};
+        }
+        const set = (key, value) => {
+            if (value === undefined) return;
+            if (!branch) return company.set(`settings.${key}`, value);
+            const parts = key.split('.'); let target = branch.settings.overrides;
+            while (parts.length > 1) { const part = parts.shift(); if (!target[part] || typeof target[part] !== 'object') target[part] = {}; target = target[part]; }
+            target[parts[0]] = value;
+        };
         if (input.workingHours !== undefined) {
             if (!input.workingHours || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.workingHours.start || '') || !/^([01]\d|2[0-3]):[0-5]\d$/.test(input.workingHours.end || '')) return res.status(400).json({ success: false, error: 'Working hours must use HH:MM' });
             set('workingHours.start', input.workingHours.start); set('workingHours.end', input.workingHours.end);
+        }
+        if (input.attendance !== undefined) {
+            const a = input.attendance || {};
+            if (a.method !== undefined && !['phone', 'biometric', 'both'].includes(a.method)) return res.status(400).json({ success: false, error: 'Attendance method is invalid' });
+            const lat = a.latitude === '' || a.latitude === null || a.latitude === undefined ? null : Number(a.latitude);
+            const lng = a.longitude === '' || a.longitude === null || a.longitude === undefined ? null : Number(a.longitude);
+            if ((lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) || (lng !== null && (!Number.isFinite(lng) || lng < -180 || lng > 180))) return res.status(400).json({ success: false, error: 'Attendance coordinates are invalid' });
+            if ((lat === null) !== (lng === null)) return res.status(400).json({ success: false, error: 'Both attendance coordinates are required' });
+            if (a.radiusMeters !== undefined) { const radius = Number(a.radiusMeters); if (!Number.isFinite(radius) || radius < 10 || radius > 10000) return res.status(400).json({ success: false, error: 'Attendance radius must be between 10 and 10000 metres' }); set('attendance.radiusMeters', radius); }
+            if (a.method !== undefined) set('attendance.method', a.method);
+            if (lat !== undefined) set('attendance.latitude', lat);
+            if (lng !== undefined) set('attendance.longitude', lng);
+            if (a.requireLocation !== undefined) set('attendance.requireLocation', Boolean(a.requireLocation));
+            if (a.blockSharedPhone !== undefined) set('attendance.blockSharedPhone', Boolean(a.blockSharedPhone));
         }
         if (input.endOfDayReportTime !== undefined) {
             if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.endOfDayReportTime)) return res.status(400).json({ success: false, error: 'End-of-day report time must use HH:MM' });
@@ -67,6 +128,12 @@ router.put('/settings', async (req, res, next) => {
             }
             set('endOfDayManagerSections', [...new Set(input.endOfDayManagerSections)]);
         }
+        if (input.managerAccess !== undefined) {
+            const access = input.managerAccess || {};
+            const allowed = ['warehouses', 'users', 'taskPermissions', 'applications'];
+            if (Object.keys(access).some(key => !allowed.includes(key)) || Object.values(access).some(value => typeof value !== 'boolean')) return res.status(400).json({ success: false, error: 'Manager access settings are invalid' });
+            for (const key of allowed) if (access[key] !== undefined) set(`managerAccess.${key}`, access[key]);
+        }
         for (const key of ['autoDeductAbsence', 'autoDeductLate']) if (input[key] !== undefined) {
             if (typeof input[key] !== 'boolean') return res.status(400).json({ success: false, error: `${key} must be true or false` });
             set(key, input[key]);
@@ -74,11 +141,25 @@ router.put('/settings', async (req, res, next) => {
         for (const key of ['absenceDeductionRate', 'lateDeductionRate']) if (input[key] !== undefined) {
             const value = Number(input[key]); if (!Number.isFinite(value) || value < 0 || value > 1) return res.status(400).json({ success: false, error: `${key} must be between 0 and 1` }); set(key, value);
         }
+        for (const key of ['absenceDeductionAmount', 'lateDeductionAmount']) if (input[key] !== undefined) {
+            const value = Number(input[key]); if (!Number.isFinite(value) || value < 0) return res.status(400).json({ success: false, error: `${key} must be a non-negative amount` }); set(key, value);
+        }
+        for (const key of ['absenceDeductionMode', 'lateDeductionMode']) if (input[key] !== undefined) {
+            if (!['percentage', 'fixed'].includes(input[key])) return res.status(400).json({ success: false, error: `${key} must be percentage or fixed` }); set(key, input[key]);
+        }
         if (input.lateGraceMinutes !== undefined) { const n=Number(input.lateGraceMinutes); if (!Number.isInteger(n)||n<0||n>240) return res.status(400).json({ success:false,error:'Late grace period must be 0 to 240 minutes' }); set('lateGraceMinutes',n); }
         for (const key of ['receiptWhatsAppThreshold', 'advanceManagerLimit', 'advanceMonthlyCap', 'advanceBaseSalaryPercent']) if (input[key] !== undefined) {
             const n=Number(input[key]); if (!Number.isFinite(n)||n<0) return res.status(400).json({ success:false,error:`${key} must be a non-negative number` }); set(key,n);
         }
+        if (input.payrollRules && typeof input.payrollRules === 'object') {
+            const rules = input.payrollRules;
+            const numericRates = ['taxRate', 'pensionEmployeeRate', 'insuranceEmployeeRate'];
+            for (const key of numericRates) if (rules[key] !== undefined) { const n = Number(rules[key]); if (!Number.isFinite(n) || n < 0 || n > 1) return res.status(400).json({ success: false, error: `${key} must be between 0 and 1` }); set(`payrollRules.${key}`, n); }
+            if (rules.overtimeMultiplier !== undefined) { const n = Number(rules.overtimeMultiplier); if (!Number.isFinite(n) || n < 0 || n > 10) return res.status(400).json({ success: false, error: 'overtimeMultiplier must be between 0 and 10' }); set('payrollRules.overtimeMultiplier', n); }
+            for (const key of ['taxEnabled', 'pensionEnabled', 'insuranceEnabled']) if (rules[key] !== undefined) set(`payrollRules.${key}`, !!rules[key]);
+        }
         await company.save();
+        if (branch) await branch.save();
         await auditHelper.log(req, { action: 'SETTINGS_UPDATE', entityType: 'Company', entityId: company._id, entityName: company.name });
         res.json({ success: true, company });
     } catch (err) { next(err); }
@@ -91,13 +172,38 @@ router.get('/governance', async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+router.get('/governance/profit-shares', async (req, res, next) => {
+    try {
+        const company = await Company.findById(req.user.company).select('governance settings.currency settings.timezone').lean();
+        if (!company) return res.status(404).json({ success: false, error: 'Company not found' });
+        const result = await require('../../services/shareholderProfitService').getMonthlyShareholderProfit(company, new Date(), req.query.months);
+        res.json({ success: true, ...result });
+    } catch (err) { next(err); }
+});
+
 router.put('/governance', async (req, res, next) => {
     try {
         const company = await Company.findById(req.user.company);
         if (String(company.primaryEmployer) !== String(req.user._id)) return res.status(403).json({ success: false, error: 'Only the primary employer can change ownership governance' });
         const { structure, shareholders } = req.body;
         if (!['private', 'joint_stock'].includes(structure) || !Array.isArray(shareholders) || shareholders.length > 100) return res.status(400).json({ success: false, error: 'Provide a valid company structure and shareholder list' });
-        const cleaned = shareholders.map(s => ({ name: String(s.name || '').trim().slice(0,120), email: String(s.email || '').trim().toLowerCase().slice(0,160), shares: Number(s.shares || 0), ownershipPercent: Number(s.ownershipPercent || 0), votingPercent: Number(s.votingPercent ?? s.ownershipPercent ?? 0) }));
+        const cleaned = shareholders.map(s => {
+            const name = String(s.name || '').trim().slice(0,120);
+            const email = String(s.email || '').trim().toLowerCase().slice(0,160);
+            const prior = (company.governance?.shareholders || []).find(owner => owner.email === email && email);
+            const signatureStillMatches = prior && prior.name === name;
+            return {
+                name, email,
+                phone: String(s.phone ?? prior?.phone ?? '').trim().slice(0,40),
+                address: String(s.address ?? prior?.address ?? '').trim().slice(0,500),
+                identificationReference: String(s.identificationReference ?? prior?.identificationReference ?? '').trim().slice(0,120),
+                shares: Number(s.shares || 0), ownershipPercent: Number(s.ownershipPercent || 0), votingPercent: Number(s.votingPercent ?? s.ownershipPercent ?? 0),
+                signedAt: signatureStillMatches ? prior.signedAt : null,
+                signatureCredentialId: signatureStillMatches ? prior.signatureCredentialId : '',
+                signatureDeviceType: signatureStillMatches ? prior.signatureDeviceType : '',
+                signatureUserVerified: signatureStillMatches ? prior.signatureUserVerified : false
+            };
+        });
         if (cleaned.some(s => !s.name || !Number.isFinite(s.shares) || s.shares < 0 || !Number.isFinite(s.ownershipPercent) || s.ownershipPercent < 0 || s.ownershipPercent > 100 || !Number.isFinite(s.votingPercent) || s.votingPercent < 0 || s.votingPercent > 100)) return res.status(400).json({ success: false, error: 'Shareholder values are invalid' });
         if (cleaned.reduce((total, s) => total + s.ownershipPercent, 0) > 100.01) return res.status(400).json({ success: false, error: 'Shareholder ownership cannot exceed 100%' });
         company.governance = { structure, shareholders: cleaned, updatedBy: req.user._id, updatedAt: new Date() };

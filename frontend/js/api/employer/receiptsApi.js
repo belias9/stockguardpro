@@ -2,6 +2,7 @@
     list: (params) => api.get(`/receipts?${qs(params)}`),
     get: (id) => api.get(`/receipts/${id}`),
     create: (data) => api.post('/receipts', data),
+    update: (id, data) => api.put(`/receipts/${id}`, data),
     priceApprovals: (params = {}) => api.get(`/receipts/price-approvals?${qs(params)}`),
     approvePrice: (id, data = {}) => api.put(`/receipts/price-approval/${id}/approve`, data),
     rejectPrice: (id, data) => api.put(`/receipts/price-approval/${id}/reject`, data),

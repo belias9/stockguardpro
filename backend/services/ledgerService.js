@@ -1,5 +1,8 @@
 const LedgerAccount = require('../models/LedgerAccount');
 const JournalEntry = require('../models/JournalEntry');
+const FiscalPeriod = require('../models/FiscalPeriod');
+const BankAccount = require('../models/BankAccount');
+const BankReconciliation = require('../models/BankReconciliation');
 
 const DEFAULT_ACCOUNTS = [
     { code: '1000', name: 'Cash on Hand', type: 'asset' },
@@ -8,12 +11,16 @@ const DEFAULT_ACCOUNTS = [
     { code: '1200', name: 'Loans Receivable', type: 'asset' },
     { code: '1300', name: 'Inventory Asset', type: 'asset' },
     { code: '2000', name: 'Loans Payable', type: 'liability' },
+    { code: '2200', name: 'Accounts Payable', type: 'liability' },
     { code: '2100', name: 'Tax Payable', type: 'liability' },
     { code: '3000', name: 'Owner Equity', type: 'equity' },
+    { code: '3900', name: 'Retained Earnings', type: 'equity' },
     { code: '4000', name: 'Sales Income', type: 'income' },
     { code: '4100', name: 'Other Income', type: 'income' },
+    { code: '4200', name: 'Foreign Exchange Gain', type: 'income' },
     { code: '5000', name: 'Operating Expenses', type: 'expense' },
-    { code: '5100', name: 'Cost of Goods Sold', type: 'expense' }
+    { code: '5100', name: 'Cost of Goods Sold', type: 'expense' },
+    { code: '5200', name: 'Foreign Exchange Loss', type: 'expense' }
 ];
 
 const SOURCE_POSTINGS = {
@@ -59,11 +66,43 @@ function assertBalanced(lines) {
     return { totalDebit: debit / 100, totalCredit: credit / 100 };
 }
 
-async function createJournalEntry({ company, branch, entryDate, memo, reference = '', lines, createdBy, source = 'manual', sourceAccountingEntry = null, status = 'posted', approvedBy = null }) {
+async function assertPeriodOpen(company, date) {
+    const value = new Date(date);
+    if (Number.isNaN(value.getTime())) throw Object.assign(new Error('Accounting date is invalid'), { status: 400 });
+    const closedPeriod = await FiscalPeriod.findOne({ company, status: 'closed', startDate: { $lte: value }, endDate: { $gte: value } }).select('_id name').lean();
+    if (closedPeriod) throw Object.assign(new Error(`Accounting period "${closedPeriod.name}" is closed`), { status: 423 });
+}
+
+function buildReversalLines(lines, originalId) {
+    return lines.map(line => ({ account: line.account, accountCode: line.accountCode, accountName: line.accountName, debit: line.credit, credit: line.debit, description: `Reversal of ${originalId}` }));
+}
+
+function buildPeriodClosingLines(incomeRows, periodName) {
+    const lines = incomeRows.map(row => {
+        const net = row.account.type === 'income' ? Number(row.credit || 0) - Number(row.debit || 0) : Number(row.debit || 0) - Number(row.credit || 0);
+        return { accountCode: row.account.code, debit: row.account.type === 'income' ? Math.max(0, net) : 0, credit: row.account.type === 'expense' ? Math.max(0, net) : 0, description: `Close ${periodName}` };
+    }).filter(line => line.debit > 0 || line.credit > 0);
+    const income = incomeRows.filter(row => row.account.type === 'income').reduce((sum, row) => sum + Number(row.credit || 0) - Number(row.debit || 0), 0);
+    const expenses = incomeRows.filter(row => row.account.type === 'expense').reduce((sum, row) => sum + Number(row.debit || 0) - Number(row.credit || 0), 0);
+    const netIncome = Math.round((income - expenses) * 100) / 100;
+    if (Math.abs(netIncome) >= 0.005) lines.push({ accountCode: '3900', debit: netIncome < 0 ? Math.abs(netIncome) : 0, credit: netIncome > 0 ? netIncome : 0, description: `Retained earnings for ${periodName}` });
+    return { lines, income: Math.round(income * 100) / 100, expenses: Math.round(expenses * 100) / 100, netIncome };
+}
+
+async function createJournalEntry({ company, branch, entryDate, memo, reference = '', lines, createdBy, source = 'manual', sourceAccountingEntry = null, sourceFiscalPeriod = null, status = 'posted', approvedBy = null }) {
+    await assertPeriodOpen(company, entryDate);
     const totals = assertBalanced(lines);
-    const accounts = await LedgerAccount.find({ company, code: { $in: [...new Set(lines.map(line => String(line.accountCode || '').trim().toUpperCase()))] }, isActive: true });
+    const sourceLines = String(memo || '').includes('foreign-currency revaluation') ? lines.map(line => {
+        const code = String(line.accountCode || '').trim().toUpperCase();
+        const hasCustomerAssetDebit = lines.some(other => String(other.accountCode || '').toUpperCase() === '1100' && Number(other.debit) > 0);
+        const hasSupplierLiabilityDebit = lines.some(other => String(other.accountCode || '').toUpperCase() === '2200' && Number(other.debit) > 0);
+        if (code === '5200' && Number(line.credit) > 0 && hasCustomerAssetDebit) return { ...line, accountCode: '4200' };
+        if (code === '1100' && Number(line.credit) > 0 && hasSupplierLiabilityDebit) return { ...line, accountCode: '4200' };
+        return line;
+    }) : lines;
+    const accounts = await LedgerAccount.find({ company, code: { $in: [...new Set(sourceLines.map(line => String(line.accountCode || '').trim().toUpperCase()))] }, isActive: true });
     const byCode = new Map(accounts.map(account => [account.code, account]));
-    const normalizedLines = lines.map(line => {
+    const normalizedLines = sourceLines.map(line => {
         const account = byCode.get(String(line.accountCode || '').trim().toUpperCase());
         if (!account) throw Object.assign(new Error(`Active account not found: ${line.accountCode}`), { status: 400 });
         return {
@@ -73,12 +112,39 @@ async function createJournalEntry({ company, branch, entryDate, memo, reference 
             description: String(line.description || '').trim().slice(0, 250)
         };
     });
-    const entry = await JournalEntry.create({ company, branch, entryDate: new Date(entryDate), memo, reference, lines: normalizedLines, ...totals, createdBy, source, sourceAccountingEntry, status, approvedBy, approvedAt: approvedBy ? new Date() : null });
+    const entry = await JournalEntry.create({ company, branch, entryDate: new Date(entryDate), memo, reference, lines: normalizedLines, ...totals, createdBy, source, sourceAccountingEntry, sourceFiscalPeriod, status, approvedBy, approvedAt: approvedBy ? new Date() : null });
     return entry;
+}
+
+async function reverseJournalEntry({ company, branch, originalId, reason, createdBy }) {
+    const JournalEntry = require('../models/JournalEntry');
+    const original = await JournalEntry.findOne({ _id: originalId, company, status: 'posted' });
+    if (!original) throw Object.assign(new Error('Posted journal entry not found'), { status: 404 });
+    if (branch && String(original.branch) !== String(branch)) throw Object.assign(new Error('Journal entry is outside your branch'), { status: 403 });
+    if (original.reversedBy) throw Object.assign(new Error('This entry has already been reversed'), { status: 409 });
+    const cleanReason = String(reason || '').trim();
+    if (cleanReason.length < 5) throw Object.assign(new Error('A reversal reason of at least five characters is required'), { status: 400 });
+    await assertPeriodOpen(company, new Date());
+    try {
+        const reversal = await JournalEntry.create({
+            company: original.company, branch: original.branch, entryDate: new Date(), memo: `Reversal: ${original.memo}`,
+            reference: original.reference ? `REV-${original.reference}`.slice(0, 120) : `REV-${original._id}`,
+            source: 'reversal', reversalOf: original._id, reversalReason: cleanReason,
+            lines: buildReversalLines(original.lines, original._id),
+            totalDebit: original.totalCredit, totalCredit: original.totalDebit, createdBy, approvedBy: createdBy, approvedAt: new Date(), status: 'posted'
+        });
+        original.reversedBy = reversal._id;
+        await original.save();
+        return { original, reversal };
+    } catch (err) {
+        if (err.code === 11000) throw Object.assign(new Error('This entry has already been reversed'), { status: 409 });
+        throw err;
+    }
 }
 
 async function postAccountingEntry(entry, actorId) {
     if (entry.status !== 'approved') return null;
+    await assertPeriodOpen(entry.company, entry.date);
     const existing = await JournalEntry.findOne({ company: entry.company, sourceAccountingEntry: entry._id });
     if (existing) return existing;
     const posting = SOURCE_POSTINGS[entry.type];
@@ -108,6 +174,7 @@ async function postAccountingEntry(entry, actorId) {
 
 async function postReceipt(receipt) {
     if (receipt.status !== 'finalized' || receipt.paymentStatus !== 'confirmed') return null;
+    await assertPeriodOpen(receipt.company, receipt.cashierConfirmation?.confirmedAt || receipt.updatedAt || new Date());
     const existing = await JournalEntry.findOne({ company: receipt.company, sourceReceipt: receipt._id });
     if (existing) return existing;
     const accounts = await ensureDefaultAccounts(receipt.company);
@@ -140,4 +207,59 @@ async function postReceipt(receipt) {
     }
 }
 
-module.exports = { DEFAULT_ACCOUNTS, SOURCE_POSTINGS, ensureDefaultAccounts, assertBalanced, createJournalEntry, postAccountingEntry, postReceipt };
+async function postSalary(salary) {
+    if (!salary || salary.payment?.status !== 'paid' || Number(salary.netSalary || 0) <= 0) return null;
+    const existing = await JournalEntry.findOne({ company: salary.company, sourceSalary: salary._id });
+    if (existing) return existing;
+    await assertPeriodOpen(salary.company, salary.payment.paidAt || new Date());
+    const accounts = await ensureDefaultAccounts(salary.company);
+    const byCode = new Map(accounts.map(account => [account.code, account]));
+    const amount = Math.round(Number(salary.netSalary) * 100) / 100;
+    try {
+        return await JournalEntry.create({ company: salary.company, branch: salary.branch, entryDate: salary.payment.paidAt || new Date(), memo: `Salary ${salary.period}`, reference: `SAL-${salary._id}`, source: 'salary', sourceSalary: salary._id, lines: [{ account: byCode.get('5000')._id, accountCode: '5000', accountName: byCode.get('5000').name, debit: amount, credit: 0, description: `Salary expense ${salary.period}` }, { account: byCode.get('1000')._id, accountCode: '1000', accountName: byCode.get('1000').name, debit: 0, credit: amount, description: `Salary paid ${salary.period}` }], totalDebit: amount, totalCredit: amount, createdBy: salary.payment.paidBy || salary.generatedBy, approvedBy: salary.payment.paidBy || salary.generatedBy, approvedAt: new Date() });
+    } catch (err) { if (err.code === 11000) return JournalEntry.findOne({ company: salary.company, sourceSalary: salary._id }); throw err; }
+}
+
+async function closeFiscalPeriod({ company, periodId, closedBy, reason }) {
+    const period = await FiscalPeriod.findOne({ _id: periodId, company, status: 'open' });
+    if (!period) throw Object.assign(new Error('Open fiscal period not found'), { status: 404 });
+    const pendingJournal = await JournalEntry.exists({ company, status: 'pending', entryDate: { $gte: period.startDate, $lte: period.endDate } });
+    if (pendingJournal) throw Object.assign(new Error('Resolve pending journal approvals before closing this period'), { status: 409 });
+    const accounts = await ensureDefaultAccounts(company);
+    const byId = new Map(accounts.map(account => [String(account._id), account]));
+    const byCode = new Map(accounts.map(account => [account.code, account]));
+    const rows = await JournalEntry.aggregate([
+        { $match: { company: period.company, status: 'posted', entryDate: { $gte: period.startDate, $lte: period.endDate } } },
+        { $unwind: '$lines' },
+        { $group: { _id: '$lines.account', debit: { $sum: '$lines.debit' }, credit: { $sum: '$lines.credit' } } }
+    ]);
+    const incomeRows = rows.map(row => ({ ...row, account: byId.get(String(row._id)) })).filter(row => ['income', 'expense'].includes(row.account?.type));
+    const closing = buildPeriodClosingLines(incomeRows, period.name);
+    const branches = await JournalEntry.distinct('branch', { company, status: 'posted', entryDate: { $gte: period.startDate, $lte: period.endDate } });
+    let closingJournal = null;
+    if (closing.lines.length && branches.length) {
+        closingJournal = await createJournalEntry({ company, branch: branches[0], entryDate: period.endDate, memo: `Close fiscal period: ${period.name}`, reference: `CLOSE-${period._id}`, lines: closing.lines, createdBy: closedBy, source: 'year_end_close', sourceFiscalPeriod: period._id, approvedBy: closedBy });
+    }
+    period.status = 'closed';
+    period.closedAt = new Date();
+    period.closedBy = closedBy;
+    period.closeReason = reason;
+    period.retainedEarningsJournal = closingJournal?._id || null;
+    period.closingSummary = { income: closing.income, expenses: closing.expenses, netIncome: closing.netIncome, branchesClosed: branches.length };
+    await period.save();
+    return { period, closingJournal };
+}
+
+async function reconcileBankStatement({ company, bankAccountId, statementStart, statementEnd, openingBalance, closingBalance, journalEntryIds = [], notes = '', userId }) {
+    const account = await BankAccount.findOne({ _id: bankAccountId, company, isActive: true });
+    if (!account) throw Object.assign(new Error('Bank account not found'), { status: 404 });
+    const entries = await JournalEntry.find({ _id: { $in: journalEntryIds }, company, status: 'posted', entryDate: { $gte: statementStart, $lte: statementEnd }, 'lines.account': account.ledgerAccount }).select('_id lines');
+    if (entries.length !== journalEntryIds.length) throw Object.assign(new Error('Every selected journal must be posted, in range, and use this bank ledger account'), { status: 400 });
+    const matchedMovement = Math.round(entries.reduce((sum, entry) => sum + entry.lines.filter(line => String(line.account) === String(account.ledgerAccount)).reduce((value, line) => value + line.debit - line.credit, 0), 0) * 100) / 100;
+    const difference = Math.round((Number(closingBalance) - Number(openingBalance) - matchedMovement) * 100) / 100;
+    const reconciliation = await BankReconciliation.findOneAndUpdate({ company, bankAccount: account._id, statementStart, statementEnd }, { $set: { openingBalance, closingBalance, journalEntries: journalEntryIds, matchedMovement, difference, notes, status: Math.abs(difference) < 0.01 ? 'reconciled' : 'draft', reconciledBy: Math.abs(difference) < 0.01 ? userId : null, reconciledAt: Math.abs(difference) < 0.01 ? new Date() : null } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    if (reconciliation.status === 'reconciled') await JournalEntry.updateMany({ _id: { $in: journalEntryIds }, company }, { $set: { reconciledAt: new Date(), reconciliation: reconciliation._id } });
+    return reconciliation;
+}
+
+module.exports = { DEFAULT_ACCOUNTS, SOURCE_POSTINGS, ensureDefaultAccounts, assertBalanced, assertPeriodOpen, buildReversalLines, buildPeriodClosingLines, createJournalEntry, reverseJournalEntry, postAccountingEntry, postReceipt, postSalary, closeFiscalPeriod, reconcileBankStatement };

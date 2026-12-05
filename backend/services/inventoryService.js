@@ -6,7 +6,7 @@ const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
 const auditHelper = require('../utils/auditHelper');
-const { nextSequence, alphaCode } = require('./sequenceService');
+const { nextNamedCode } = require('./sequenceService');
 
 function validateItemImages(images) {
     if (images === undefined) return;
@@ -22,6 +22,7 @@ function validateItemImages(images) {
 function getViewerRole(user) {
     if (user.role === 'employer') return 'employer';
     if (user.activeRoles?.includes('manager')) return 'manager';
+    if (user.activeRoles?.includes('main_stock')) return 'stock_main';
     if (user.activeRoles?.includes('stock')) {
         return user.isMainStock ? 'stock_main' : 'stock_assist';
     }
@@ -46,11 +47,15 @@ async function listInventory(req) {
     const canBrowseForSale = req.user.role === 'employer' || req.user.activeRoles?.includes('sales') || req.user.delegatedPermissions?.some(p => p.key === 'receipts.create' && p.enabled);
     const companySaleBrowse = req.query.forSale === 'true' && canBrowseForSale;
 
-    // Branch isolation
-    if (req.user.role !== 'employer') {
-        if (!companySaleBrowse) query.branch = req.user.branch;
-    } else if (req.branch) {
-        query.branch = req.branch;
+    // Branch isolation. A central warehouse stays owned by its primary branch,
+    // while explicitly served branches may browse its stock for requests.
+    const scopedBranch = req.user.role !== 'employer' ? (companySaleBrowse ? null : req.user.branch) : req.branch;
+    if (scopedBranch) {
+        const centralWarehouses = await Warehouse.find({ company: req.user.company, isActive: true, isCentral: true, servedBranches: scopedBranch }).select('_id').lean();
+        const centralIds = centralWarehouses.map(warehouse => warehouse._id);
+        query.$and = [...(query.$and || []), centralIds.length
+            ? { $or: [{ branch: scopedBranch }, { warehouse: { $in: centralIds } }] }
+            : { branch: scopedBranch }];
     }
 
     if (warehouseId && storeId) throw { status: 400, message: 'Choose a warehouse or a store inventory, not both' };
@@ -61,24 +66,50 @@ async function listInventory(req) {
         query.$expr = { $lte: ['$quantity', '$reorderPoint'] };
     }
     if (search) {
-        query.$or = [
+        query.$and = [...(query.$and || []), { $or: [
             { name: { $regex: search, $options: 'i' } },
             { itemCode: { $regex: search, $options: 'i' } },
             { barcode: search }
-        ];
+        ] }];
+    }
+
+    // Stock Operations is warehouse-scoped. Browse Items intentionally stays
+    // branch-scoped, but operational reads must never expose another assigned
+    // warehouse to stock personnel.
+    const ordinaryStock = req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('main_stock');
+    if (req.query.operations === 'true' && ordinaryStock) {
+        const assigned = (req.user.assignedWarehouses || []).map(String);
+        query.warehouse = { $in: assigned };
     }
 
     const viewerRole = getViewerRole(req.user);
 
-    const items = await Inventory.find(query)
-        .populate('warehouse', 'name code')
+    const shouldGroup = !warehouseId && !storeId && req.query.forSale !== 'true';
+    const itemQuery = Inventory.find(query)
+        .populate('warehouse', 'name code branch isCentral servedBranches')
         .populate('store', 'name code')
         .populate('branch', 'name code')
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(parseInt(limit));
+        .sort({ name: 1, itemCode: 1 });
+    if (!shouldGroup) itemQuery.skip(skip).limit(parseInt(limit));
+    const items = await itemQuery;
 
     const total = await Inventory.countDocuments(query);
+
+    if (shouldGroup) {
+        const grouped = new Map();
+        items.forEach(item => {
+            const row = item.toPublicJSON(viewerRole);
+            const key = String(item.name || item.itemCode).trim().toUpperCase();
+            if (!grouped.has(key)) grouped.set(key, { ...row, quantity: 0, locations: [], branchQuantities: {} });
+            const group = grouped.get(key);
+            group.quantity += Number(row.quantity || 0);
+            const branchName = item.branch?.name || 'Branch';
+            group.branchQuantities[branchName] = (group.branchQuantities[branchName] || 0) + Number(row.quantity || 0);
+            group.locations.push({ _id: row._id, quantity: row.quantity, quantityPerCarton: row.quantityPerCarton, cartons: row.quantityPerCarton ? Number(row.quantity || 0) / Number(row.quantityPerCarton) : null, locationType: row.locationType, warehouse: row.warehouse, store: row.store, branch: row.branch });
+        });
+        const groupedItems = [...grouped.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)) || String(a.itemCode).localeCompare(String(b.itemCode)));
+        return { items: groupedItems, total: groupedItems.length, page: 1, pages: 1, grouped: true };
+    }
 
     return {
         items: items.map(i => i.toPublicJSON(viewerRole)),
@@ -98,12 +129,16 @@ async function getLowStock(req) {
         $expr: { $lte: ['$quantity', '$reorderPoint'] }
     };
 
-    if (req.user.role !== 'employer') query.branch = req.user.branch;
-    else if (req.branch) query.branch = req.branch;
+    const scopedBranch = req.user.role !== 'employer' ? req.user.branch : req.branch;
+    if (scopedBranch) {
+        const centralWarehouses = await Warehouse.find({ company: req.user.company, isActive: true, isCentral: true, servedBranches: scopedBranch }).select('_id').lean();
+        const centralIds = centralWarehouses.map(warehouse => warehouse._id);
+        query.$or = centralIds.length ? [{ branch: scopedBranch }, { warehouse: { $in: centralIds } }] : [{ branch: scopedBranch }];
+    }
 
     const viewerRole = getViewerRole(req.user);
     const items = await Inventory.find(query)
-        .populate('warehouse', 'name code')
+        .populate('warehouse', 'name code branch isCentral servedBranches')
         .populate('store', 'name code')
         .sort({ quantity: 1 });
 
@@ -115,24 +150,37 @@ async function getLowStock(req) {
 // ============================================================
 async function getItem(req, id) {
     const item = await Inventory.findOne({ _id: id, company: req.user.company })
-        .populate('warehouse', 'name code')
+        .populate('warehouse', 'name code branch isCentral servedBranches')
         .populate('store', 'name code')
         .populate('branch', 'name code');
 
     if (!item) throw { status: 404, message: 'Item not found' };
 
-    if (req.user.role !== 'employer' && item.branch.toString() !== req.user.branch.toString()) {
+    const centralAccess = item.warehouse?.isCentral && (item.warehouse.servedBranches || []).some(branch => String(branch?._id || branch) === String(req.user.branch));
+    if (req.user.role !== 'employer' && String(item.branch?._id || item.branch) !== String(req.user.branch) && !centralAccess) {
         throw { status: 403, message: 'Not authorized for this branch' };
     }
 
     return item.toPublicJSON(getViewerRole(req.user));
 }
 
+async function getTransferDetails(req, id) {
+    const item = await Inventory.findOne({ _id: id, company: req.user.company, isActive: true }).select('name itemCode branch warehouse movements quantityPerCarton cartonPrice').lean();
+    if (!item) throw { status: 404, message: 'Inventory item not found' };
+    let centralAccess = false;
+    if (item.warehouse) {
+        const warehouse = await Warehouse.findOne({ _id: item.warehouse, company: req.user.company }).select('isCentral servedBranches').lean();
+        centralAccess = warehouse?.isCentral && (warehouse.servedBranches || []).some(branch => String(branch) === String(req.user.branch));
+    }
+    if (req.user.role !== 'employer' && String(item.branch) !== String(req.user.branch) && !centralAccess) throw { status: 403, message: 'Not authorized for this branch' };
+    return { item: { name: item.name, itemCode: item.itemCode, quantityPerCarton: item.quantityPerCarton, cartonPrice: item.cartonPrice }, movements: (item.movements || []).filter(m => ['in','out','transfer','return'].includes(m.type)).sort((a,b) => new Date(b.timestamp || b.performedAt || b.createdAt || 0) - new Date(a.timestamp || a.performedAt || a.createdAt || 0)).slice(0, 9) };
+}
+
 // ============================================================
 // Create item
 // ============================================================
 async function createItem(req, data) {
-    const { warehouseId, storeId, name, description, category, unit, quantity, unitCost, sellingPrice, minStockLevel, reorderPoint, images, barcode, sku, supplier } = data;
+    const { warehouseId, storeId, name, description, category, unit, quantity, unitCost, sellingPrice, minStockLevel, reorderPoint, images, barcode, sku, supplier, expiryDate, leadTimeDays, safetyStock } = data;
 
     if (Boolean(warehouseId) === Boolean(storeId)) throw { status: 400, message: 'Choose exactly one stock location: store or warehouse' };
     validateItemImages(images);
@@ -156,8 +204,7 @@ async function createItem(req, data) {
     // Generate a stable, editable code from the item name when omitted.
     let resolvedCode = String(data.itemCode || '').trim().toUpperCase();
     if (!resolvedCode) {
-        const initial = String(name || 'I').trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
-        resolvedCode = `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`;
+        resolvedCode = await nextNamedCode(Inventory, 'itemCode', req.user.company, 'inventory', name, 'ITM');
     }
 
     // Check duplicate item code in warehouse
@@ -185,7 +232,11 @@ async function createItem(req, data) {
     if (cartons !== null && (!Number.isFinite(cartons) || cartons <= 0 || !Number.isFinite(quantityPerCarton) || quantityPerCarton <= 0 || !Number.isFinite(cartonPrice) || cartonPrice < 0)) {
         throw { status: 400, message: 'Carton quantity, pieces per carton, and carton price must be valid' };
     }
-    const itemUnitCost = cartons !== null ? cartonPrice / quantityPerCarton : Number(unitCost);
+    const itemUnitCost = cartons !== null
+        ? cartonPrice / quantityPerCarton
+        : (Number.isFinite(quantityPerCarton) && quantityPerCarton > 0 && Number.isFinite(cartonPrice) && cartonPrice >= 0
+            ? cartonPrice / quantityPerCarton
+            : Number(unitCost));
     const initQty = cartons !== null ? cartons * quantityPerCarton : (parseFloat(quantity) || 0);
     if (!Number.isFinite(itemUnitCost) || itemUnitCost < 0 || !Number.isFinite(initQty) || initQty < 0) {
         throw { status: 400, message: 'A valid quantity and cost per piece are required' };
@@ -212,6 +263,9 @@ async function createItem(req, data) {
         barcode: barcode || null,
         sku: sku ? sku.toUpperCase() : null,
         supplier: supplier || {},
+        expiryDate: expiryDate ? new Date(expiryDate) : null,
+        leadTimeDays: Number(leadTimeDays) || 0,
+        safetyStock: Number(safetyStock) || 0,
         createdBy: req.user._id
     });
 
@@ -237,6 +291,84 @@ async function createItem(req, data) {
     });
 
     return item.toPublicJSON(getViewerRole(req.user));
+}
+
+async function importItems(req, data) {
+    if (!Array.isArray(data.items) || !data.items.length) throw { status: 400, message: 'At least one inventory row is required' };
+    if (data.items.length > 1000) throw { status: 400, message: 'Import is limited to 1,000 rows at a time' };
+    const created = [], updated = [], pendingApprovals = [], errors = [];
+    for (let index = 0; index < data.items.length; index += 1) {
+        try {
+            const row = data.items[index];
+            const hasWarehouse = Boolean(row.warehouseId);
+            const hasStore = Boolean(row.storeId);
+            if (hasWarehouse === hasStore) throw { status: 400, message: 'Choose exactly one stock location: store or warehouse' };
+
+            const location = hasWarehouse
+                ? await Warehouse.findOne({ _id: row.warehouseId, company: req.user.company, isActive: true }).select('_id branch').lean()
+                : await require('../models/Store').findOne({ _id: row.storeId, company: req.user.company, isActive: true }).select('_id branch').lean();
+            if (!location) throw { status: 404, message: hasWarehouse ? 'Warehouse not found or inactive' : 'Store not found or inactive' };
+            if (req.user.role !== 'employer' && String(location.branch) !== String(req.user.branch)) throw { status: 403, message: 'Cannot import items into another branch\'s stock location' };
+
+            const locationFilter = hasWarehouse ? { warehouse: location._id } : { store: location._id };
+            const code = String(row.itemCode || '').trim().toUpperCase();
+            let existing = code
+                ? await Inventory.findOne({ company: req.user.company, ...locationFilter, itemCode: code })
+                : null;
+            if (!existing && !code) {
+                const name = String(row.name || '').trim();
+                const unit = String(row.unit || '').trim().toLowerCase();
+                if (!name) throw { status: 400, message: 'Item name is required when item code is omitted' };
+                const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const matches = await Inventory.find({ company: req.user.company, ...locationFilter, name: { $regex: `^${escapedName}$`, $options: 'i' }, unit }).limit(2);
+                if (matches.length > 1) throw { status: 409, message: 'More than one item matches this name and unit; add its itemCode to the CSV' };
+                existing = matches[0] || null;
+            }
+
+            if (!existing) {
+                const requestedQty = row.cartons !== undefined && row.cartons !== ''
+                    ? Number(row.cartons) * Number(row.quantityPerCarton)
+                    : (row.quantity !== undefined ? Number(row.quantity) : 0);
+                if (!Number.isFinite(requestedQty) || requestedQty < 0) throw { status: 400, message: 'Imported quantity must be a valid non-negative number' };
+                const item = await createItem(req, { ...row, quantity: req.user.role === 'employer' ? requestedQty : 0, cartons: req.user.role === 'employer' ? row.cartons : undefined });
+                created.push(item);
+                if (req.user.role !== 'employer' && requestedQty > 0) {
+                    const ManagementApproval = require('../models/ManagementApproval');
+                    const approval = await ManagementApproval.create({ company: req.user.company, branch: location.branch, type: 'stock_adjustment', targetUser: req.user._id, requestedBy: req.user._id, payload: { inventoryId: item._id, adjustment: requestedQty, type: 'in', reason: 'Initial stock from inventory CSV import', reference: `CSV import row ${index + 2}` } });
+                    pendingApprovals.push({ row: index + 2, itemId: item._id, approvalId: approval._id, quantityChange: requestedQty });
+                }
+                continue;
+            }
+
+            const itemData = {};
+            for (const key of ['name', 'description', 'category', 'unit', 'unitCost', 'sellingPrice', 'quantityPerCarton', 'cartonPrice', 'minStockLevel', 'reorderPoint', 'expiryDate', 'leadTimeDays', 'safetyStock', 'barcode', 'sku', 'supplier', 'images']) {
+                if (row[key] !== undefined && row[key] !== '' && (key !== 'sellingPrice' || req.user.role === 'employer' || req.user.activeRoles?.includes('manager'))) itemData[key] = row[key];
+            }
+            await updateItem(req, existing._id, itemData);
+
+            const importedQty = row.cartons !== undefined && row.cartons !== ''
+                ? Number(row.cartons) * Number(row.quantityPerCarton || existing.quantityPerCarton)
+                : (row.quantity !== undefined ? Number(row.quantity) : null);
+            if (importedQty !== null) {
+                if (!Number.isFinite(importedQty) || importedQty < 0) throw { status: 400, message: 'Imported quantity must be a valid non-negative number' };
+                const delta = importedQty - Number(existing.quantity || 0);
+                if (delta !== 0) {
+                    const adjustment = { adjustment: delta, type: 'adjustment', reason: 'Inventory CSV import quantity reconciliation', reference: `CSV import row ${index + 2}` };
+                    if (req.user.role !== 'employer') {
+                        const ManagementApproval = require('../models/ManagementApproval');
+                        const approval = await ManagementApproval.create({ company: req.user.company, branch: existing.branch, type: 'stock_adjustment', targetUser: req.user._id, requestedBy: req.user._id, payload: { inventoryId: existing._id, ...adjustment } });
+                        pendingApprovals.push({ row: index + 2, itemId: existing._id, approvalId: approval._id, quantityChange: delta });
+                    } else {
+                        await adjustStock(req, existing._id, adjustment);
+                    }
+                }
+            }
+            updated.push({ itemId: existing._id, itemCode: existing.itemCode, name: row.name || existing.name });
+        } catch (error) {
+            errors.push({ row: index + 2, error: error.message || 'Could not import row' });
+        }
+    }
+    return { created, updated, pendingApprovals, errors, imported: created.length + updated.length, createdCount: created.length, updatedCount: updated.length, pendingApprovalCount: pendingApprovals.length, failed: errors.length };
 }
 
 // ============================================================
@@ -266,10 +398,16 @@ async function updateItem(req, id, data) {
         sellingPrice: item.sellingPrice,
         minStockLevel: item.minStockLevel,
         reorderPoint: item.reorderPoint
+        ,expiryDate: item.expiryDate, leadTimeDays: item.leadTimeDays, safetyStock: item.safetyStock
     };
 
     if (data.name !== undefined) item.name = data.name;
     if (data.description !== undefined) item.description = data.description;
+    if (data.itemCode !== undefined && String(data.itemCode).trim().toUpperCase() !== item.itemCode) {
+        const duplicate = await Inventory.findOne({ company: req.user.company, itemCode: String(data.itemCode).trim().toUpperCase(), ...(item.warehouse ? { warehouse: item.warehouse } : { store: item.store }), _id: { $ne: item._id } });
+        if (duplicate) throw { status: 409, message: 'Another item at this location already uses that item code' };
+        item.itemCode = String(data.itemCode).trim().toUpperCase();
+    }
        // Validate category/unit changes
     if (data.category !== undefined || data.unit !== undefined) {
         const Customization = require('../models/Customization');
@@ -300,11 +438,19 @@ async function updateItem(req, id, data) {
     if (data.quantityPerCarton !== undefined) item.quantityPerCarton = data.quantityPerCarton === '' ? null : parseFloat(data.quantityPerCarton);
     if (data.cartonPrice !== undefined) item.cartonPrice = data.cartonPrice === '' ? null : parseFloat(data.cartonPrice);
     if (data.unitCost !== undefined) item.unitCost = parseFloat(data.unitCost);
+    if (data.unitCost === undefined && item.quantityPerCarton && item.cartonPrice !== null && item.cartonPrice !== undefined) {
+        item.unitCost = item.cartonPrice / item.quantityPerCarton;
+    }
     if (data.sellingPrice !== undefined) item.sellingPrice = parseFloat(data.sellingPrice);
     if (data.minStockLevel !== undefined) item.minStockLevel = parseInt(data.minStockLevel);
     if (data.reorderPoint !== undefined) item.reorderPoint = parseInt(data.reorderPoint);
+    if (data.expiryDate !== undefined) item.expiryDate = data.expiryDate ? new Date(data.expiryDate) : null;
+    if (data.leadTimeDays !== undefined) item.leadTimeDays = Math.max(0, Number(data.leadTimeDays) || 0);
+    if (data.safetyStock !== undefined) item.safetyStock = Math.max(0, Number(data.safetyStock) || 0);
     if (data.images !== undefined) item.images = data.images;
     if (data.supplier !== undefined) item.supplier = data.supplier;
+    if (data.barcode !== undefined) item.barcode = data.barcode || null;
+    if (data.sku !== undefined) item.sku = data.sku ? String(data.sku).trim().toUpperCase() : null;
 
     await item.save();
 
@@ -316,6 +462,20 @@ async function updateItem(req, id, data) {
         changes: { before, after: data }
     });
 
+    return item.toPublicJSON(getViewerRole(req.user));
+}
+
+async function setSellingPrice(req, id, sellingPrice) {
+    const price = Number(sellingPrice);
+    if (!Number.isFinite(price) || price < 0) throw { status: 400, message: 'Selling price must be a valid amount of zero or more' };
+    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Only an employer or manager can set the selling price' };
+    const item = await Inventory.findOne({ _id: id, company: req.user.company });
+    if (!item) throw { status: 404, message: 'Item not found' };
+    if (req.user.role !== 'employer' && String(item.branch) !== String(req.user.branch)) throw { status: 403, message: 'Not authorized for this branch' };
+    const previous = item.sellingPrice;
+    item.sellingPrice = price;
+    await item.save();
+    await auditHelper.log(req, { action: 'INVENTORY_SELLING_PRICE_UPDATE', entityType: 'Inventory', entityId: item._id, entityName: item.name, changes: { before: { sellingPrice: previous }, after: { sellingPrice: price } } });
     return item.toPublicJSON(getViewerRole(req.user));
 }
 
@@ -400,4 +560,4 @@ async function deactivateItem(req, id) {
     return { message: 'Item deactivated' };
 }
 
-module.exports = { listInventory, getLowStock, getItem, createItem, updateItem, adjustStock, deactivateItem, getViewerRole };
+module.exports = { listInventory, getLowStock, getItem, getTransferDetails, createItem, importItems, updateItem, setSellingPrice, adjustStock, deactivateItem, getViewerRole };

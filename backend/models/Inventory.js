@@ -105,6 +105,9 @@ const inventorySchema = new mongoose.Schema({
     },
     store: { type: mongoose.Schema.Types.ObjectId, ref: 'Store', default: null },
     locationType: { type: String, enum: ['warehouse', 'store'], default: 'warehouse', required: true, index: true },
+    expiryDate: { type: Date, default: null, index: true },
+    leadTimeDays: { type: Number, default: 0, min: 0, max: 3650 },
+    safetyStock: { type: Number, default: 0, min: 0 },
 
     // ============ Identity ============
     itemCode: {
@@ -445,6 +448,9 @@ inventorySchema.methods.toPublicJSON = function (viewerRole = 'sales') {
             : this.quantity,
         minStockLevel: this.minStockLevel,
         reorderPoint: this.reorderPoint,
+        expiryDate: this.expiryDate,
+        leadTimeDays: this.leadTimeDays,
+        safetyStock: this.safetyStock,
         sellingPrice: this.sellingPrice,
         location: this.location,
         images: this.images,

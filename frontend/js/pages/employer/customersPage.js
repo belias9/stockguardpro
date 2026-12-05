@@ -11,6 +11,7 @@
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-user-friends"></i> Customers</h3>
+                    <button class="btn btn-primary" onclick="pageCustomers.showCreate()"><i class="fas fa-plus"></i> Create customer</button>
                     <div class="search-bar" style="max-width:300px;"><i class="fas fa-search"></i>
                         <input type="search" placeholder="Search name or phone..." oninput="pageCustomers.search(this.value)">
                     </div>
@@ -36,6 +37,13 @@
                 </div>`).join('');
         } catch (err) { document.getElementById('cust-list').innerHTML = ui.errorState(err.message); }
     }
+    showCreate() {
+        ui.showModal('Create customer', `<div class="form-group"><label>Name *</label><input id="customer-create-name" required></div><div class="form-group"><label>Phone *</label><input id="customer-create-phone" required></div><div class="form-group"><label>Email</label><input id="customer-create-email" type="email"></div><div class="form-group"><label>Address</label><input id="customer-create-address"></div>`, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageCustomers.create()">Create</button>');
+    }
+    async create() {
+        try { await customersApi.create({ name: document.getElementById('customer-create-name').value.trim(), phone: document.getElementById('customer-create-phone').value.trim(), email: document.getElementById('customer-create-email').value.trim(), address: document.getElementById('customer-create-address').value.trim() }); ui.closeModal(); ui.showToast('success','Customer created','The customer is now available for receipts.'); await this.load(); }
+        catch (err) { ui.showToast('error','Could not create customer',err.message); }
+    }
 
     search(q) {
         clearTimeout(this._t);
@@ -47,20 +55,24 @@
     async open(i) {
         this.current = this.customers[i];
         try {
+            try { this.current = (await customersApi.get(this.current._id || this.current.id)).customer || this.current; } catch {}
             try { const p = await api.get('/company/profile'); this.receiptThreshold = Number(p.company?.settings?.receiptWhatsAppThreshold ?? 50000); } catch {}
-            const res = await receiptsApi.list({ limit: 200 });
-            const all = res.receipts || [];
-            this.receipts = all.filter(r => r.customer?.phone === this.current.phone || r.customer?.name === this.current.name);
-            this.fullReceipts = all;
+            // Customer detail now returns the branch-scoped receipt history
+            // directly. This avoids losing receipts to pagination or the
+            // old name/phone-only frontend filter.
+            this.receipts = this.current.receipts || [];
+            if (!this.receipts.length) {
+                const res = await receiptsApi.list({ limit: 500 });
+                this.receipts = (res.receipts || []).filter(r => r.customer?.phone === this.current.phone || r.customer?.name === this.current.name);
+            }
             this.render(document.getElementById('page-content'));
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
 
     async renderDetail(container) {
         const c = this.current;
-        const minThreshold = this.receiptThreshold;
-        const aboveThreshold = this.receipts.filter(r => (r.totalAmount || 0) >= minThreshold);
-        const belowThreshold = this.receipts.filter(r => (r.totalAmount || 0) < minThreshold);
+        const aboveThreshold = this.receipts;
+        const belowThreshold = [];
 
         container.innerHTML = `
             <div class="card mb-4">
@@ -74,6 +86,8 @@
                         <div><p class="text-sm text-secondary">Email</p><p class="font-semibold">${c.email || '-'}</p></div>
                         <div><p class="text-sm text-secondary">Total Orders</p><p class="font-semibold">${c.totalOrders || 0}</p></div>
                         <div><p class="text-sm text-secondary">Total Spent</p><p class="font-semibold">${ui.formatCurrency(c.totalSpent || 0)}</p></div>
+                        <div><p class="text-sm text-secondary">Credit Sales</p><p class="font-semibold">${ui.formatCurrency(c.creditSales || 0)}</p></div>
+                        <div><p class="text-sm text-secondary">Outstanding Debt</p><p class="font-semibold text-danger">${ui.formatCurrency(c.outstandingDebt || 0)}</p></div>
                     </div>
                 </div>
             </div>
@@ -93,10 +107,7 @@
             <div class="card">
                 <div class="card-header"><h4><i class="fas fa-lock"></i> Restricted (${belowThreshold.length})</h4></div>
                 <div class="card-body">
-                    <p class="text-xs text-muted mb-2">Only receipts above ${ui.formatCurrency(minThreshold)} are shown in full. Lower-value receipts listed without details.</p>
-                    ${belowThreshold.map(r => `<div class="p-2 mb-1 rounded text-sm" style="background:var(--bg-primary);">
-                        <span class="text-muted">${ui.formatDate(r.createdAt)} — ${ui.formatCurrency(r.totalAmount)}</span>
-                    </div>`).join('') || '<p class="text-muted text-sm">No low-value receipts</p>'}
+                    <p class="text-muted text-sm">All branch receipts for this customer are shown above.</p>
                 </div>
             </div>`;
     }

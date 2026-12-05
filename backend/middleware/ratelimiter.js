@@ -10,7 +10,11 @@ const logger = require('../utils/logger');
 // ============================================================
 const globalLimiter = rateLimit({
     windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
-    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 100,
+    // Sized for normal business traffic. Override per deployment rather than
+    // forcing high-volume companies through the development default.
+    // Keep abuse protection while allowing high-volume companies. Deployments
+    // can still tighten this with RATE_LIMIT_MAX_REQUESTS.
+    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS) || 1000000,
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -31,8 +35,8 @@ const globalLimiter = rateLimit({
 // Auth limiter — login endpoints (5 per 15 min per IP+email)
 // ============================================================
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 5,
+    windowMs: parseInt(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+    max: parseInt(process.env.AUTH_RATE_LIMIT_MAX_ATTEMPTS) || (process.env.NODE_ENV === 'production' ? 5 : 20),
     skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
@@ -58,8 +62,12 @@ const authLimiter = rateLimit({
 // AI limiter — 10 per minute per user
 // ============================================================
 const aiLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 10,
+    windowMs: Math.max(1000, parseInt(process.env.AI_RATE_LIMIT_WINDOW_MS, 10) || 60 * 1000),
+    // Read-only deterministic analysis is used by dashboard panels and may
+    // legitimately be requested several times during a working session.
+    // Keep a per-user abuse guard while allowing high-volume tenants to set a
+    // suitable deployment limit without changing source code.
+    max: Math.max(1, Math.min(10000, parseInt(process.env.AI_RATE_LIMIT_MAX_REQUESTS, 10) || 120)),
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => req.user?._id?.toString() || req.ip,

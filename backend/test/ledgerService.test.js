@@ -2,6 +2,8 @@ const { assertBalanced, SOURCE_POSTINGS } = require('../services/ledgerService')
 const syncService = require('../services/syncService');
 const mongoose = require('mongoose');
 const JournalEntry = require('../models/JournalEntry');
+const ledgerService = require('../services/ledgerService');
+const FiscalPeriod = require('../models/FiscalPeriod');
 
 describe('double-entry journal validation', () => {
     test('Mongoose journal model rejects unbalanced posted data', async () => {
@@ -35,6 +37,24 @@ describe('double-entry journal validation', () => {
 
     test('rejects a line with both sides or neither side', () => {
         expect(() => assertBalanced([{ debit: 1, credit: 1 }, { debit: 0, credit: 0 }])).toThrow('Each journal line');
+    });
+
+    test('reversal lines reverse every debit and credit without editing the original', () => {
+        const original = [
+            { account: 'a', accountCode: '1000', accountName: 'Cash', debit: 25, credit: 0 },
+            { account: 'b', accountCode: '4000', accountName: 'Sales', debit: 0, credit: 25 }
+        ];
+        const reversed = ledgerService.buildReversalLines(original, 'journal-id');
+        expect(reversed.map(({ debit, credit }) => ({ debit, credit }))).toEqual([{ debit: 0, credit: 25 }, { debit: 25, credit: 0 }]);
+        expect(assertBalanced(reversed)).toEqual({ totalDebit: 25, totalCredit: 25 });
+        expect(original[0].debit).toBe(25);
+    });
+
+    test('closed fiscal periods reject new postings', async () => {
+        jest.spyOn(FiscalPeriod, 'findOne').mockReturnValue({ select: () => ({ lean: async () => ({ _id: 'period-id', name: 'FY close' }) }) });
+        await expect(ledgerService.assertPeriodOpen(new mongoose.Types.ObjectId(), new Date()))
+            .rejects.toMatchObject({ status: 423, message: 'Accounting period "FY close" is closed' });
+        jest.restoreAllMocks();
     });
 
     test('every legacy accounting event has balanced debit and credit posting rules', () => {

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendance Kiosk | StockGuardPro</title><link rel="stylesheet" href="styles/main.css">
+  <style>body{max-width:640px;margin:32px auto;padding:16px}.kiosk-card{padding:24px}.kiosk-note{font-size:.95rem;color:#667085}</style>
+</head>
+<body>
+  <main class="card kiosk-card">
+    <h1 id="kiosk-title">Attendance</h1>
+    <p class="kiosk-note">Employees enter their employee ID. The Employer enters the Employer account email. Verify with the passkey enrolled to that account on this shared phone. The phone confirms its local authenticator; it cannot identify whose fingerprint or face was used.</p>
+    <label>Employee ID or Employer email<input id="employee-id" autocomplete="username" required placeholder="EMP-0001 or employer@example.com"></label>
+    <label class="mt-3">Branch<select id="branch-id" required></select></label>
+    <div class="flex gap-2 mt-4"><button class="btn btn-primary" id="clock-in">Clock In</button><button class="btn btn-secondary" id="clock-out">Clock Out</button></div>
+    <p id="kiosk-status" class="mt-3" role="status"></p>
+  </main>
+  <script src="js/core/config.js"></script><script src="js/core/platformBranding.js?v=20261204-brand2"></script><script src="vendor/simplewebauthn-browser.min.js"></script><script src="js/pages/shared/attendanceKiosk.js"></script>
+</body>
+</html>

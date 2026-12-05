@@ -19,7 +19,7 @@
     async load() {
         try {
             const res = await inventoryApi.list({ limit: 200 });
-            this.items = res.items || [];
+            this.items = res.items || []; this.grouped = !!res.grouped;
             this.renderTable();
         } catch (err) { document.getElementById('br-table').innerHTML = ui.errorState(err.message); }
     }
@@ -27,7 +27,7 @@
     search(q) {
         clearTimeout(this._t);
         this._t = setTimeout(async () => {
-            try { const res = await inventoryApi.list({ search: q, limit: 200 }); this.items = res.items || []; this.renderTable(); } catch {}
+            try { const res = await inventoryApi.list({ search: q, limit: 200 }); this.items = res.items || []; this.grouped = !!res.grouped; this.renderTable(); } catch {}
         }, 300);
     }
 
@@ -45,10 +45,11 @@
             { key: 'quantityPerCarton', label: 'Pieces/carton', format: v => v || '-' },
             { key: 'cartonPrice', label: 'Carton price', format: v => v == null ? '-' : ui.formatCurrency(v) },
             { key: 'sellingPrice', label: 'Price', format: v => ui.formatCurrency(v) },
-            { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
+            { key: 'locationType', label: this.grouped ? 'Locations' : 'Location', format: (value, row) => this.grouped ? `${row.locations?.length || 0} location(s)` : (value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}`) }
         ];
         if (seesCost) headers.splice(3, 0, { key: 'unitCost', label: 'Cost', format: v => ui.formatCurrency(v) });
-        c.innerHTML = ui.generateTable(headers, this.items, {});
+        c.innerHTML = ui.generateTable(headers, this.items, { actions: this.grouped ? [{ icon: 'fa-eye', title: 'View quantities by location', class: 'text-primary', handler: 'pageInventoryBrowse.showLocations' }] : [] });
     }
+    showLocations(index) { const item=this.items[index]; if(!item)return; const rows=(item.locations||[]).map(l=>`<tr><td>${l.branch?.name||'-'}</td><td>${l.locationType==='store'?`Store: ${l.store?.name||'-'}`:`Warehouse: ${l.warehouse?.name||'-'}`}</td><td>${l.quantity||0} ${item.unit||''}</td></tr>`).join(''); ui.showModal(`${utils.escapeHtml(item.name)} — quantities`, `<p>Total: <strong>${item.quantity||0} ${utils.escapeHtml(item.unit||'')}</strong></p><div class="table-container"><table><thead><tr><th>Branch</th><th>Location</th><th>Quantity</th></tr></thead><tbody>${rows}</tbody></table></div>`); }
 }
 const pageInventoryBrowse = new InventoryBrowsePage();

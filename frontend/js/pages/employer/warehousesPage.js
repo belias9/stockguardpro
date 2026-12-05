@@ -2,13 +2,12 @@ class WarehousesPage {
     constructor() { this.warehouses = []; this.branches = []; }
 
     async render(container) {
+        const manager = auth.user?.role !== 'employer';
         container.innerHTML = `
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-warehouse"></i> Warehouses</h3>
-                    <button class="btn btn-primary" onclick="pageWarehouses.showCreate()">
-                        <i class="fas fa-plus"></i> New Warehouse
-                    </button>
+                    ${manager ? '' : '<button class="btn btn-primary" onclick="pageWarehouses.showCreate()"><i class="fas fa-plus"></i> New Warehouse</button>'}
                 </div>
                 <div class="card-body"><div id="wh-table">${ui.loader()}</div></div>
             </div>
@@ -40,13 +39,12 @@ class WarehousesPage {
             { key: 'name', label: 'Name' },
             { key: 'code', label: 'Code' },
             { key: 'branch', label: 'Branch', format: v => v?.name || '-' },
+            { key: 'manager', label: 'Person in charge', format: v => v ? `${utils.escapeHtml(v.firstName || '')} ${utils.escapeHtml(v.lastName || '')}` : '<span class="text-muted">Not assigned</span>' },
             { key: 'isDefault', label: 'Default', format: v => v ? '<span class="status-badge completed">Yes</span>' : '-' },
             { key: 'isActive', label: 'Status', format: v => v ? '<span class="status-badge completed">Active</span>' : '<span class="status-badge rejected">Inactive</span>' }
         ];
-        const actions = [
-            { icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' },
-            { icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageWarehouses.confirmDeactivate' }
-        ];
+        const actions = [{ icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
+        if (auth.user?.role === 'employer') actions.unshift({ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageWarehouses.confirmDeactivate' });
         c.innerHTML = ui.generateTable(headers, this.warehouses, { actions });
     }
 
@@ -126,6 +124,24 @@ class WarehousesPage {
         } catch (err) {
             ui.showToast('error', 'Error', err.message);
         }
+    }
+
+    async assignEmployee(index) {
+        const warehouse = this.warehouses[index];
+        if (!warehouse) return;
+        try {
+            const users = (await usersApi.list({ limit: 200 })).users.filter(u => u.role === 'employee' && u.isActive && (u.activeRoles || []).some(role => ['manager', 'stock', 'main_stock'].includes(role)) && String(u.branch?._id || u.branch) === String(warehouse.branch?._id || warehouse.branch));
+            if (!users.length) return ui.showToast('info', 'No eligible employees', 'Employees must first be assigned to this warehouse’s branch.');
+            ui.showModal(`Assign person in charge to ${utils.escapeHtml(warehouse.name)}`, `<div class="form-group"><label>Manager / Main Stock / Stock person responsible</label><select id="warehouse-assignee">${users.map(u => `<option value="${u._id || u.id}">${utils.escapeHtml(`${u.firstName} ${u.lastName}`)} — ${utils.escapeHtml((u.activeRoles || []).join(', '))}</option>`).join('')}</select></div>`, `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageWarehouses.doAssignEmployee('${warehouse._id}')">Assign</button>`);
+        } catch (err) { ui.showToast('error', 'Could not load employees', err.message); }
+    }
+
+    async doAssignEmployee(warehouseId) {
+        try {
+            const employeeId = document.getElementById('warehouse-assignee').value;
+            const result = await warehousesApi.assignManager(warehouseId, employeeId);
+            ui.closeModal(); ui.showToast(result.pendingApproval ? 'info' : 'success', result.pendingApproval ? 'Approval requested' : 'Assigned', result.message || 'Warehouse assignment saved.'); await this.load();
+        } catch (err) { ui.showToast('error', 'Assignment failed', err.message); }
     }
 
     confirmDeactivate(index) {

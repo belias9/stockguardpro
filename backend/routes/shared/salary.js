@@ -70,6 +70,21 @@ router.post('/:id/dispute', [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.post('/:id/confirm', async (req, res, next) => {
+    try { res.json({ success: true, salary: await salaryService.confirmSalary(req, req.params.id) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/debt/:employeeId', async (req, res, next) => {
+    try { res.json({ success: true, user: await salaryService.addCompanyDebt(req, req.params.employeeId, req.body) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/debt/:employeeId/:debtId/dispute', [body('reason').notEmpty()], validate, async (req, res, next) => {
+    try { res.json({ success: true, user: await salaryService.disputeCompanyDebt(req, req.params.employeeId, req.params.debtId, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.put('/:id/dispute/:disputeIndex', async (req, res, next) => {
     try { res.json({ success: true, salary: await salaryService.resolveDispute(req, req.params.id, parseInt(req.params.disputeIndex), req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }

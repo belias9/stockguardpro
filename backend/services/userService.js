@@ -5,6 +5,7 @@
 const User = require('../models/User');
 const Branch = require('../models/Branch');
 const auditHelper = require('../utils/auditHelper');
+const { assertPlanLimit } = require('./subscriptionFeatureService');
 
 // ============================================================
 // List users (company-scoped, optional branch filter)
@@ -13,8 +14,14 @@ async function listUsers(req) {
     const { branchId, role, isActive, page = 1, limit = 50, search } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    const query = { company: req.user.company };
-    if (branchId) query.branch = branchId;
+    const query = { company: req.user.company, ...(req.user.role !== 'employer' ? { branch: req.user.branch } : {}) };
+    // Administrative assignment lists must never allow a manager to target
+    // another manager (or themselves) as an employee.
+    if (req.user.role !== 'employer') query.activeRoles = { $nin: ['manager'] };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    if (req.user.role !== 'employer' && branchId && String(branchId) !== String(req.user.branch)) throw { status: 403, message: 'Managers can only view their own branch' };
+    if (req.user.role === 'employer' && req.branch) query.branch = req.branch;
+    else if (branchId) query.branch = branchId;
     if (role) query.role = role;
     if (isActive !== undefined) query.isActive = isActive === 'true';
     if (search) {
@@ -48,7 +55,7 @@ async function listUsers(req) {
 // Get single user
 // ============================================================
 async function getUser(req, id) {
-    const user = await User.findOne({ _id: id, company: req.user.company })
+    const user = await User.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { branch: req.user.branch } : (req.branch ? { branch: req.branch } : {})) })
         .populate('branch', 'name code type')
         .populate('assignedWarehouses', 'name code branch');
 
@@ -70,6 +77,7 @@ async function createUser(req, data) {
     if (!['employer', 'employee'].includes(role)) {
         throw { status: 400, message: 'Invalid role' };
     }
+    if (role === 'employee') await assertPlanLimit(req.user.company, 'employees');
 
     // Check duplicate email
     const existing = await User.findOne({ email: email.toLowerCase(), company: req.user.company });
@@ -87,7 +95,7 @@ async function createUser(req, data) {
         if (!Array.isArray(roles) || roles.length === 0) {
             throw { status: 400, message: 'Employees must have at least one role' };
         }
-        if (isMainStock && !roles.includes('stock')) throw { status: 400, message: 'Main Stock Personnel must also have the stock function' };
+        if (isMainStock && !roles.includes('stock') && !roles.includes('main_stock')) throw { status: 400, message: 'Main Stock Personnel must have the main stock or stock function' };
         if (Array.isArray(warehouseIds) && warehouseIds.length) {
             const Warehouse = require('../models/Warehouse');
             const valid = await Warehouse.countDocuments({ _id: { $in: warehouseIds }, company: req.user.company, branch: branchId, isActive: true });
@@ -113,8 +121,6 @@ async function createUser(req, data) {
         createdBy: req.user._id
     });
 
-    if (user.isMainStock) await User.updateMany({ company: user.company, branch: user.branch, _id: { $ne: user._id } }, { $set: { isMainStock: false } });
-
     await auditHelper.log(req, {
         action: 'USER_CREATE',
         entityType: 'User',
@@ -130,7 +136,7 @@ async function createUser(req, data) {
 // Update user (employer only)
 // ============================================================
 async function updateUser(req, id, data) {
-    const user = await User.findOne({ _id: id, company: req.user.company });
+    const user = await User.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { branch: req.user.branch, role: 'employee' } : {}) });
     if (!user) throw { status: 404, message: 'User not found' };
 
     const before = {
@@ -165,6 +171,7 @@ async function updateUser(req, id, data) {
         user.baseSalary = parseFloat(data.baseSalary) || 0;
         }
     // Branch (employees only)
+    if (req.user.role !== 'employer' && data.branchId !== undefined && String(data.branchId) !== String(req.user.branch)) throw { status: 403, message: 'Managers cannot move employees outside their branch' };
     if (data.branchId !== undefined && user.role === 'employee') {
         const branch = await Branch.findOne({ _id: data.branchId, company: req.user.company, isActive: true });
         if (!branch) throw { status: 400, message: 'Branch not found or inactive' };
@@ -191,9 +198,9 @@ async function updateUser(req, id, data) {
     }
 
     if (user.role === 'employee') {
-        if (data.isMainStock && !user.roles.includes('stock')) throw { status: 400, message: 'Main Stock Personnel must also have the stock function' };
+        if (data.isMainStock && !user.roles.includes('stock') && !user.roles.includes('main_stock')) throw { status: 400, message: 'Main Stock Personnel must have the main stock or stock function' };
         if (data.isMainStock !== undefined) user.isMainStock = !!data.isMainStock;
-        if (!user.roles.includes('stock') || data.isActive === false) user.isMainStock = false;
+        if ((!user.roles.includes('stock') && !user.roles.includes('main_stock')) || data.isActive === false) user.isMainStock = false;
     }
 
     // Toggle active role (pausing one function)
@@ -206,6 +213,7 @@ async function updateUser(req, id, data) {
             user.activeRoles.push(roleToToggle);
         } else if (!active) {
             user.activeRoles = user.activeRoles.filter(r => r !== roleToToggle);
+            if (roleToToggle === 'stock') user.isMainStock = false;
         }
     }
 
@@ -213,10 +221,6 @@ async function updateUser(req, id, data) {
     if (data.isActive !== undefined) user.isActive = data.isActive;
 
     await user.save();
-
-    if (user.role === 'employee' && user.isMainStock && user.branch) {
-        await User.updateMany({ company: user.company, branch: user.branch, _id: { $ne: user._id } }, { $set: { isMainStock: false } });
-    }
 
     await auditHelper.log(req, {
         action: 'USER_UPDATE',
@@ -227,6 +231,30 @@ async function updateUser(req, id, data) {
     });
 
     return user.toPublicJSON();
+}
+
+// Dedicated assignment operations used by the Branch and Warehouse screens.
+// Keeping these separate from the general user editor prevents the UI from
+// accidentally overwriting roles, salary, or other employee settings.
+async function assignBranch(req, id, branchId) {
+    const result = await updateUser(req, id, { branchId });
+    // A warehouse belongs to one branch. Moving an employee must never leave
+    // stale cross-branch warehouse assignments behind.
+    const Warehouse = require('../models/Warehouse');
+    const user = await User.findOne({ _id: id, company: req.user.company });
+    if (user?.assignedWarehouses?.length) {
+        const valid = await Warehouse.find({ _id: { $in: user.assignedWarehouses }, company: req.user.company, branch: branchId, isActive: true }).select('_id');
+        const validIds = valid.map(w => w._id);
+        if (validIds.length !== user.assignedWarehouses.length) {
+            user.assignedWarehouses = validIds;
+            await user.save();
+        }
+    }
+    return user ? user.toPublicJSON() : result;
+}
+
+async function assignWarehouses(req, id, warehouseIds) {
+    return updateUser(req, id, { warehouseIds });
 }
 
 // ============================================================
@@ -341,4 +369,4 @@ async function resetPassword(req, id, newPassword) {
     return { message: 'Password reset successfully' };
 }
 
-module.exports = { listUsers, getUser, createUser, updateUser, closeAccount, reopenAccount, deactivateUser, resetPassword };
+module.exports = { listUsers, getUser, createUser, updateUser, assignBranch, assignWarehouses, closeAccount, reopenAccount, deactivateUser, resetPassword };

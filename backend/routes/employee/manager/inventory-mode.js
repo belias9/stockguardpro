@@ -18,7 +18,7 @@ router.post('/start', authorizeFunction('manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.post('/:id/count', authorizeFunction('stock', 'manager'), [
+router.post('/:id/count', authorizeFunction('stock', 'manager', 'sales'), [
     body('inventoryItemId').notEmpty(),
     body('actualCount').isNumeric()
 ], validate, async (req, res, next) => {
@@ -26,12 +26,12 @@ router.post('/:id/count', authorizeFunction('stock', 'manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/', authorizeFunction('manager', 'stock'), async (req, res, next) => {
+router.get('/', authorizeFunction('manager', 'stock', 'sales'), async (req, res, next) => {
     try { res.json({ success: true, ...(await inventoryModeService.listAudits(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/:id', authorizeFunction('manager', 'stock'), async (req, res, next) => {
+router.get('/:id', authorizeFunction('manager', 'stock', 'sales'), async (req, res, next) => {
     try { res.json({ success: true, audit: await inventoryModeService.getAudit(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });

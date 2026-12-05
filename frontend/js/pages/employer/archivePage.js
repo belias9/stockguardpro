@@ -4,15 +4,16 @@ class ArchivePage {
     async render(container) {
         container.innerHTML = `
             <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-archive"></i> Historical Archive</h3></div>
-                <div class="card-body"><div id="archive-summary">${ui.loader()}</div></div></div>
-            <div class="card mb-4"><div class="card-header"><h3>Retention Settings</h3></div>
+                <div class="card-body"><p class="text-secondary">Use this page to find and review older business records. The archive stores a read-only copy; it does not remove the operational record or restore it into a live workflow.</p>
+                <ol class="mb-3"><li>Check the scan status below.</li><li>Choose a record type and date range, or search by receipt, purchase, withdrawal or original record ID.</li><li>Open a result to inspect its archived data or download the JSON copy.</li><li>Set how long records stay in active operational lists under Archive schedule.</li></ol><div class="alert alert-info">Archive scans skip records still waiting to sync. If a category shows an error, resolve synchronization first and check the next scan status.</div><div id="archive-summary">${ui.loader()}</div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3>Archive schedule</h3></div>
                 <div class="card-body"><div id="archive-policy">${ui.loader()}</div></div></div>
             <div class="card"><div class="card-header"><h3>Search Archived Records</h3></div><div class="card-body">
                 <div class="grid-4 gap-2 mb-3">
-                    <div class="form-group"><label>Record type</label><input id="ar-type" placeholder="receipts, attendance…"></div>
-                    <div class="form-group"><label>Reference</label><input id="ar-reference"></div>
-                    <div class="form-group"><label>Customer / supplier</label><input id="ar-search"></div>
-                    <div class="form-group"><label>From / to</label><div class="grid-2"><input type="date" id="ar-start"><input type="date" id="ar-end"></div></div>
+                    <div class="form-group"><label>Record type</label><select id="ar-type"><option value="">All archived types</option>${['receipts','preRecords','withdrawals','inventoryAudits','accountingEntries','journalEntries','cashierSessions','endOfDayReports','customerOrders','communications','biometricEvents','attendance','salaries','auditLogs'].map(type => `<option value="${type}">${type.replaceAll(/([A-Z])/g, ' $1').replaceAll('_', ' ')}</option>`).join('')}</select></div>
+                    <div class="form-group"><label>Reference ID</label><input id="ar-reference" placeholder="Receipt, purchase, transfer or original ID"></div>
+                    <div class="form-group"><label>Customer / supplier name or phone</label><input id="ar-search"></div>
+                    <div class="form-group"><label>Transaction date range</label><div class="grid-2"><input type="date" id="ar-start"><input type="date" id="ar-end"></div></div>
                 </div>
                 <div class="flex gap-2 mb-3"><button class="btn btn-primary" onclick="pageArchive.search(1)">Search</button><button class="btn btn-secondary" onclick="pageArchive.exportPage()">Export results on this page</button></div>
                 <div id="archive-results">Search archived business records by type, reference, party, or date.</div>
@@ -32,19 +33,17 @@ class ArchivePage {
     async loadPolicy() {
         try {
             const res = await archiveApi.policy(); this.policy = res.policy;
-            document.getElementById('archive-policy').innerHTML = `<div class="grid-4 gap-2">
-                <div class="form-group"><label>Active operational days</label><input type="number" id="ar-active-days" min="1" value="${this.policy.activeOperationalDays}"></div>
-                <div class="form-group"><label>Historical archive days</label><input type="number" id="ar-archive-days" min="1" value="${this.policy.archiveDays}"></div>
-                <div class="form-group"><label>Backup retention days</label><input type="number" id="ar-backup-days" min="1" value="${this.policy.backupRetentionDays}"></div>
-                <div class="form-group"><label>Archive schedule</label><select id="ar-schedule">${['daily','weekly','monthly'].map(x => `<option value="${x}" ${this.policy.schedule === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-            </div><label class="mb-3"><input type="checkbox" id="ar-enabled" ${this.policy.archiveEnabled ? 'checked' : ''}> Enable automatic archive eligibility scans</label>
+            document.getElementById('archive-policy').innerHTML = `<div class="grid-2 gap-2">
+                <div class="form-group"><label>Keep records active for (days)</label><input type="number" id="ar-active-days" min="1" value="${this.policy.activeOperationalDays}"><small>Older eligible records are copied to the archive after this many days. A category-specific retention rule may override it.</small></div>
+                <div class="form-group"><label>Run archive scan</label><select id="ar-schedule">${['daily','weekly','monthly'].map(x => `<option value="${x}" ${this.policy.schedule === x ? 'selected' : ''}>${x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select><small>The background job follows this schedule; scans also defer unsynchronized records.</small></div>
+            </div><label class="mb-3"><input type="checkbox" id="ar-enabled" ${this.policy.archiveEnabled ? 'checked' : ''}> Enable automatic archive scans</label>
             <button class="btn btn-primary" onclick="pageArchive.savePolicy()">Save retention settings</button>`;
         } catch (error) { document.getElementById('archive-policy').innerHTML = ui.errorState(error.message); }
     }
 
     async savePolicy() {
         try {
-            await archiveApi.updatePolicy({ activeOperationalDays: Number(document.getElementById('ar-active-days').value), archiveDays: Number(document.getElementById('ar-archive-days').value), backupRetentionDays: Number(document.getElementById('ar-backup-days').value), schedule: document.getElementById('ar-schedule').value, archiveEnabled: document.getElementById('ar-enabled').checked });
+            await archiveApi.updatePolicy({ activeOperationalDays: Number(document.getElementById('ar-active-days').value), schedule: document.getElementById('ar-schedule').value, archiveEnabled: document.getElementById('ar-enabled').checked });
             ui.showToast('success', 'Saved', 'Retention settings updated'); await this.loadPolicy();
         } catch (error) { ui.showToast('error', 'Could not save settings', error.message); }
     }

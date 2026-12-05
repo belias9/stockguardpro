@@ -97,7 +97,9 @@ const endOfDayReportSchema = new mongoose.Schema({
             itemName: String,
             quantity: Number,
             reorderPoint: Number,
-            warehouse: String
+            warehouse: String,
+            locationType: { type: String, enum: ['store', 'warehouse'] },
+            locationName: String
         }]
     },
 

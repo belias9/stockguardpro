@@ -10,6 +10,8 @@ const Withdrawal = require('../models/Withdrawal');
 const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
+const Store = require('../models/Store');
+const mongoose = require('mongoose');
 const auditHelper = require('../utils/auditHelper');
 const { getViewerRole } = require('./inventoryService');
 
@@ -22,8 +24,8 @@ async function listWithdrawals(req) {
 
     const query = { company: req.user.company };
 
-    if (req.user.role !== 'employer') query.branch = req.user.branch;
-    else if (req.branch) query.branch = req.branch;
+    if (req.user.role !== 'employer') query.$or = [{ sourceBranch: req.user.branch }, { destinationBranch: req.user.branch }];
+    else if (req.branch) query.$or = [{ sourceBranch: req.branch }, { destinationBranch: req.branch }];
 
     if (status) query.status = status;
     if (startDate || endDate) {
@@ -37,6 +39,7 @@ async function listWithdrawals(req) {
     const withdrawals = await Withdrawal.find(query)
         .populate('sourceBranch', 'name code')
         .populate('destinationBranch', 'name code')
+        .populate('destinationStore', 'name code')
         .populate('requestedBy', 'firstName lastName')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -61,11 +64,15 @@ async function getWithdrawal(req, id) {
         .populate('destinationBranch', 'name code type')
         .populate('sourceWarehouse', 'name code')
         .populate('destinationWarehouse', 'name code')
+        .populate('destinationStore', 'name code')
         .populate('requestedBy', 'firstName lastName');
 
     if (!withdrawal) throw { status: 404, message: 'Withdrawal not found' };
 
     // Branch isolation
+    if (req.user.role === 'employer' && req.branch && ![withdrawal.sourceBranch._id, withdrawal.destinationBranch._id].some(id => String(id) === String(req.branch))) {
+        throw { status: 403, message: 'Withdrawal is outside the selected branch' };
+    }
     if (req.user.role !== 'employer') {
         const userBranch = req.user.branch.toString();
         const srcBranch = withdrawal.sourceBranch._id.toString();
@@ -84,7 +91,7 @@ async function getWithdrawal(req, id) {
 async function createWithdrawal(req, data) {
     const {
         items, sourceBranchId, sourceWarehouseId,
-        destinationBranchId, destinationWarehouseId,
+        destinationBranchId, destinationWarehouseId, destinationStoreId,
         transferType, priority, notes, receiptReference
     } = data;
 
@@ -98,7 +105,9 @@ async function createWithdrawal(req, data) {
     // Validate source warehouse
     const srcWh = await Warehouse.findOne({ _id: sourceWarehouseId, company: req.user.company, isActive: true });
     if (!srcWh) throw { status: 404, message: 'Source warehouse not found or inactive' };
-    if (req.user.role !== 'employer' && srcWh.branch.toString() !== req.user.branch.toString()) {
+    const isOrdinaryStock = req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('main_stock');
+    const centralServesRequester = srcWh.isCentral && (srcWh.servedBranches || []).some(branch => String(branch) === String(req.user.branch));
+    if (req.user.role !== 'employer' && !isOrdinaryStock && !req.user.activeRoles?.includes('manager') && srcWh.branch.toString() !== req.user.branch.toString() && !centralServesRequester) {
         throw { status: 403, message: 'You can only request transfers from your own branch' };
     }
 
@@ -114,7 +123,17 @@ async function createWithdrawal(req, data) {
         if (dstWh.branch.toString() !== dstBranch._id.toString()) {
             throw { status: 400, message: 'Destination warehouse does not belong to destination branch' };
         }
+        if (isOrdinaryStock && !(req.user.assignedWarehouses || []).some(id => String(id) === String(dstWh._id))) {
+            throw { status: 403, message: 'You can only request stock for your assigned warehouse' };
+        }
     }
+    let dstStore = null;
+    if (destinationStoreId) {
+        dstStore = await Store.findOne({ _id: destinationStoreId, company: req.user.company, isActive: true });
+        if (!dstStore) throw { status: 404, message: 'Destination store not found' };
+        if (dstStore.branch.toString() !== dstBranch._id.toString()) throw { status: 400, message: 'Destination store does not belong to destination branch' };
+    }
+    if (transferType === 'warehouse_to_store' && !dstStore) throw { status: 400, message: 'Destination store is required for a warehouse-to-store transfer' };
 
     // Process items — validate stock availability
     const processedItems = [];
@@ -143,6 +162,9 @@ async function createWithdrawal(req, data) {
             itemCode: inv.itemCode,
             itemName: inv.name,
             quantity: qty,
+            cartons: inv.quantityPerCarton ? qty / inv.quantityPerCarton : null,
+            quantityPerCarton: inv.quantityPerCarton,
+            cartonPrice: inv.cartonPrice,
             unit: inv.unit,
             unitCost: inv.unitCost,
             totalCost: lineCost
@@ -158,6 +180,7 @@ async function createWithdrawal(req, data) {
         sourceWarehouse: srcWh._id,
         destinationBranch: dstBranch._id,
         destinationWarehouse: dstWh ? dstWh._id : null,
+        destinationStore: dstStore ? dstStore._id : null,
         transferType,
         requestedBy: req.user._id,
         requesterName: `${req.user.firstName} ${req.user.lastName}`,
@@ -259,12 +282,17 @@ async function dispatchWithdrawal(req, id, data) {
         throw { status: 400, message: 'Collector name and employee ID required' };
     }
 
-    const withdrawal = await Withdrawal.findOne({ _id: id, company: req.user.company });
-    if (!withdrawal) throw { status: 404, message: 'Withdrawal not found' };
+    const session = await mongoose.startSession();
+    let publicWithdrawal;
+    let withdrawal;
+    try {
+        await session.withTransaction(async () => {
+            withdrawal = await Withdrawal.findOne({ _id: id, company: req.user.company }).session(session);
+            if (!withdrawal) throw { status: 404, message: 'Withdrawal not found' };
 
-    if (withdrawal.status !== 'approved') {
-        throw { status: 400, message: `Cannot dispatch: status is '${withdrawal.status}'` };
-    }
+            if (withdrawal.status !== 'approved') {
+                throw { status: 400, message: `Cannot dispatch: status is '${withdrawal.status}'` };
+            }
 
         // Stock personnel can only dispatch from their own warehouse
     // OLD:
@@ -273,54 +301,63 @@ async function dispatchWithdrawal(req, id, data) {
     // }
 
     // NEW:
-    if (req.user.role !== 'employer') {
-        const isStockAssist = req.user.activeRoles?.includes('stock') && !req.user.isMainStock;
-        if (isStockAssist) {
-            throw { status: 403, message: 'Only main stock personnel can dispatch' };
+            if (req.user.role !== 'employer') {
+        const isMainStock = req.user.activeRoles?.includes('main_stock') || (req.user.activeRoles?.includes('stock') && req.user.isMainStock);
+        if (!isMainStock && !req.user.activeRoles?.includes('manager')) {
+            throw { status: 403, message: 'Only Main Stock Personnel or a manager can dispatch' };
         }
-        if (!req.user.activeRoles?.includes('stock') && !req.user.activeRoles?.includes('manager')) {
+        if (!req.user.activeRoles?.includes('stock') && !req.user.activeRoles?.includes('main_stock') && !req.user.activeRoles?.includes('manager')) {
             throw { status: 403, message: 'Not authorized to dispatch' };
         }
-    }
+        if (isMainStock && (req.user.assignedWarehouses || []).length && !req.user.assignedWarehouses.some(id => String(id) === String(withdrawal.sourceWarehouse))) {
+            throw { status: 403, message: 'You can only dispatch from your assigned warehouse' };
+        }
+            }
 
     // Verify stock personnel is at the source warehouse's branch
-    if (req.user.role !== 'employer' && withdrawal.sourceBranch.toString() !== req.user.branch.toString()) {
-        throw { status: 403, message: 'You can only dispatch from your branch\'s warehouse' };
-    }
+            if (req.user.role !== 'employer' && withdrawal.sourceBranch.toString() !== req.user.branch.toString()) {
+                throw { status: 403, message: 'You can only dispatch from your branch\'s warehouse' };
+            }
 
     // Atomic stock decrement — for each item
-    for (const item of withdrawal.items) {
-        const inv = await Inventory.findOne({
+            for (const item of withdrawal.items) {
+                const inv = await Inventory.findOne({
             _id: item.inventoryItem,
+            company: req.user.company,
             quantity: { $gte: item.quantity }
-        });
+                }).session(session);
 
-        if (!inv) {
+                if (!inv) {
             throw {
                 status: 400,
                 message: `Insufficient stock for ${item.itemName}. Another transaction may have used it.`
             };
-        }
+                }
 
-        inv.recordMovement({
+                inv.recordMovement({
             type: 'out',
             quantity: -item.quantity,
             reason: `Withdrawal ${withdrawal.withdrawalId}`,
             reference: withdrawal.withdrawalId,
             performedBy: req.user._id,
             performedByName: `${req.user.firstName} ${req.user.lastName}`
-        });
-        await inv.save();
-    }
+                });
+                await inv.save({ session });
+            }
 
-    withdrawal.dispatchStock(req.user, {
+            withdrawal.dispatchStock(req.user, {
         collectorName,
         collectorEmployeeId,
         collectorPhone,
         method
-    });
-    if (notes) withdrawal.notes.dispatchNotes = notes;
-    await withdrawal.save();
+            });
+            if (notes) withdrawal.notes.dispatchNotes = notes;
+            await withdrawal.save({ session });
+            publicWithdrawal = withdrawal.toPublicJSON(getViewerRole(req.user));
+        });
+    } finally {
+        await session.endSession();
+    }
 
     await auditHelper.log(req, {
         action: 'WITHDRAWAL_DISPATCH',
@@ -330,90 +367,52 @@ async function dispatchWithdrawal(req, id, data) {
         changes: { after: { collectorName, collectorEmployeeId } }
     });
 
-    return withdrawal.toPublicJSON(getViewerRole(req.user));
+    return publicWithdrawal;
 }
 
 // ============================================================
 // Receive (Stock only, destination warehouse)
 // ============================================================
 async function receiveWithdrawal(req, id) {
-    const withdrawal = await Withdrawal.findOne({ _id: id, company: req.user.company });
-    if (!withdrawal) throw { status: 404, message: 'Withdrawal not found' };
-
-    if (withdrawal.status !== 'in_transit') {
-        throw { status: 400, message: `Cannot receive: status is '${withdrawal.status}'` };
-    }
-
-    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('stock')) {
-        throw { status: 403, message: 'Only stock personnel can confirm receipt' };
-    }
-
-    if (req.user.role !== 'employer' && withdrawal.destinationBranch.toString() !== req.user.branch.toString()) {
-        throw { status: 403, message: 'You can only receive at your own branch' };
-    }
-
-    // Add stock at destination
-    for (const item of withdrawal.items) {
-        let dstInv;
-
-        if (withdrawal.destinationWarehouse) {
-            dstInv = await Inventory.findOne({
-                warehouse: withdrawal.destinationWarehouse,
-                itemCode: item.itemCode
-            });
-        } else {
-            // No specific warehouse — try default, or first active
-            const dstWh = await Warehouse.findOne({
-                branch: withdrawal.destinationBranch,
-                isDefault: true,
-                isActive: true
-            }) || await Warehouse.findOne({
-                branch: withdrawal.destinationBranch,
-                isActive: true
-            });
-
-            if (!dstWh) {
-                throw { status: 400, message: `No active warehouse at destination branch` };
+    const session = await mongoose.startSession();
+    let publicWithdrawal;
+    let withdrawal;
+    try {
+        await session.withTransaction(async () => {
+            withdrawal = await Withdrawal.findOne({ _id: id, company: req.user.company }).session(session);
+            if (!withdrawal) throw { status: 404, message: 'Withdrawal not found' };
+            if (withdrawal.status !== 'in_transit') throw { status: 400, message: `Cannot receive: status is '${withdrawal.status}'` };
+            if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('stock')) throw { status: 403, message: 'Only stock personnel can confirm receipt' };
+            if (req.user.role !== 'employer' && withdrawal.destinationBranch.toString() !== req.user.branch.toString()) throw { status: 403, message: 'You can only receive at your own branch' };
+            const isOrdinaryStock = req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('main_stock');
+            if (isOrdinaryStock && withdrawal.destinationWarehouse && !(req.user.assignedWarehouses || []).some(id => String(id) === String(withdrawal.destinationWarehouse))) {
+                throw { status: 403, message: 'You can only receive stock into your assigned warehouse' };
             }
 
-            dstInv = await Inventory.findOne({
-                warehouse: dstWh._id,
-                itemCode: item.itemCode
-            });
-
-            if (!dstInv) {
-                // Create new inventory at destination
-                dstInv = new Inventory({
-                    company: req.user.company,
-                    branch: withdrawal.destinationBranch,
-                    warehouse: dstWh._id,
-                    itemCode: item.itemCode,
-                    name: item.itemName,
-                    category: 'other',
-                    unit: item.unit,
-                    quantity: 0,
-                    unitCost: item.unitCost,
-                    sellingPrice: item.unitCost * 1.5,
-                    createdBy: req.user._id
-                });
+            for (const item of withdrawal.items) {
+                let dstInv;
+                if (withdrawal.destinationStore) {
+                    dstInv = await Inventory.findOne({ company: req.user.company, store: withdrawal.destinationStore, itemCode: item.itemCode }).session(session);
+                    if (!dstInv) dstInv = new Inventory({ company: req.user.company, branch: withdrawal.destinationBranch, store: withdrawal.destinationStore, locationType: 'store', itemCode: item.itemCode, name: item.itemName, category: 'other', unit: item.unit, quantity: 0, unitCost: item.unitCost, sellingPrice: item.unitCost * 1.5, createdBy: req.user._id });
+                } else if (withdrawal.destinationWarehouse) {
+                    dstInv = await Inventory.findOne({ company: req.user.company, warehouse: withdrawal.destinationWarehouse, itemCode: item.itemCode }).session(session);
+                } else {
+                    const dstWh = await Warehouse.findOne({ company: req.user.company, branch: withdrawal.destinationBranch, isDefault: true, isActive: true }).session(session) || await Warehouse.findOne({ company: req.user.company, branch: withdrawal.destinationBranch, isActive: true }).session(session);
+                    if (!dstWh) throw { status: 400, message: 'No active warehouse at destination branch' };
+                    dstInv = await Inventory.findOne({ company: req.user.company, warehouse: dstWh._id, itemCode: item.itemCode }).session(session);
+                    if (!dstInv) dstInv = new Inventory({ company: req.user.company, branch: withdrawal.destinationBranch, warehouse: dstWh._id, itemCode: item.itemCode, name: item.itemName, category: 'other', unit: item.unit, quantity: 0, unitCost: item.unitCost, sellingPrice: item.unitCost * 1.5, createdBy: req.user._id });
+                }
+                if (item.quantityPerCarton) { dstInv.quantityPerCarton = item.quantityPerCarton; dstInv.cartonPrice = item.cartonPrice; }
+                dstInv.recordMovement({ type: 'in', quantity: item.quantity, reason: `Withdrawal ${withdrawal.withdrawalId} received`, reference: withdrawal.withdrawalId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+                await dstInv.save({ session });
             }
-        }
-
-        if (dstInv) {
-            dstInv.recordMovement({
-                type: 'in',
-                quantity: item.quantity,
-                reason: `Withdrawal ${withdrawal.withdrawalId} received`,
-                reference: withdrawal.withdrawalId,
-                performedBy: req.user._id,
-                performedByName: `${req.user.firstName} ${req.user.lastName}`
-            });
-            await dstInv.save();
-        }
+            withdrawal.receiveStock(req.user);
+            await withdrawal.save({ session });
+            publicWithdrawal = withdrawal.toPublicJSON(getViewerRole(req.user));
+        });
+    } finally {
+        await session.endSession();
     }
-
-    withdrawal.receiveStock(req.user);
-    await withdrawal.save();
 
     await auditHelper.log(req, {
         action: 'WITHDRAWAL_RECEIVE',
@@ -422,7 +421,7 @@ async function receiveWithdrawal(req, id) {
         entityName: withdrawal.withdrawalId
     });
 
-    return withdrawal.toPublicJSON(getViewerRole(req.user));
+    return publicWithdrawal;
 }
 
 module.exports = {

@@ -11,28 +11,31 @@
         // Primary employer owns company-wide access. Other employer accounts
         // are limited by the scopes explicitly delegated by the primary owner.
         if (role === 'employer') {
+            if (auth.selectedBranch && ['governance', 'subscription'].includes(page)) return false;
             if (auth.user.isPrimaryEmployer !== false) return true;
             const scopes = auth.user.employerPermissions || [];
             const required = {
-                dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', salary: 'workforce', 'employees-by-branch': 'people', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', customers: 'analytics', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', 'branch-detail': 'administration', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
+                dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', 'manager-approvals': 'operations', sales: 'operations', cashier: 'operations', 'stock-ops': 'inventory', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', leave: 'workforce', salary: 'workforce', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', support: 'communications', customers: 'analytics', suppliers: 'accounting', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
             };
             return scopes.includes(required[page]);
         }
 
         // Shared pages (all employees)
         const shared = [
-            'dashboard', 'ai', 'attendance', 'salary', 'messages', 'tutorial',
+            'dashboard', 'ai', 'attendance', 'leave', 'salary', 'messages', 'support', 'tutorial',
             'browse-inventory', 'settings', 'policies'
         ];
         if (shared.includes(page)) return true;
-        if (page === 'accounting') return fn.includes('accounting') || fn.includes('cashier') || (auth.user.delegatedPermissions || []).some(p => p.enabled && p.key === 'accounting.view');
+        const grants = auth.user.delegatedPermissions || [];
+        const has = (...keys) => grants.some(p => p.enabled && keys.includes(p.key));
+        if (page === 'accounting') return fn.includes('accounting') || fn.includes('cashier') || has('accounting.view', 'accounting.company_view', 'accounting.loans_view', 'accounting.create', 'accounting.approve');
 
         // Function-specific pages
         const map = {
             // Stock
-            'stock-ops': fn.includes('stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
-            'inventory': fn.includes('stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
-            'low-stock': fn.includes('stock') || fn.includes('manager'),
+            'stock-ops': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
+            'inventory': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
+            'low-stock': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager'),
             'adjust': fn.includes('stock'),
 
             // Manager
@@ -45,25 +48,29 @@
 
             // Sales
             'sales': fn.includes('sales') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='receipts.create'),
-            'receipts': fn.includes('sales') || fn.includes('manager') || fn.includes('cashier'),
+            'receipts': fn.includes('sales') || fn.includes('manager') || fn.includes('cashier') || has('receipts.create'),
 
             // Shop buyer
             'shop-buyer': fn.includes('shop_buyer') || fn.includes('manager'),
 
             // Accounting
-            'generate': fn.includes('accounting') || fn.includes('manager'),
-            'advances': fn.includes('accounting') || fn.includes('manager'),
+            'generate': fn.includes('accounting') || fn.includes('manager') || has('accounting.create', 'accounting.approve'),
+            'advances': fn.includes('accounting') || fn.includes('manager') || has('payroll.manage'),
 
             // Never for employees
             'audit': false,
             'reports': false,
             'branches': false,
-            'warehouses': false,
-            'users': false,
+            'branch-detail': fn.includes('manager') && auth.company?.settings?.managerAccess?.warehouses === true,
+            'employees-by-branch': fn.includes('manager') && auth.company?.settings?.managerAccess?.users === true,
+            'warehouses': fn.includes('manager') && auth.company?.settings?.managerAccess?.warehouses === true,
+            'users': fn.includes('manager') && auth.company?.settings?.managerAccess?.users === true,
+            'permissions': fn.includes('manager') && auth.company?.settings?.managerAccess?.taskPermissions === true,
             'inventory-mode': fn.includes('manager'),
-            'customers': fn.includes('manager') || fn.includes('sales'),
-            'end-of-day': fn.includes('manager')
-            ,'applicants': fn.includes('manager'), 'governance': false
+            'customers': fn.includes('manager') || fn.includes('sales') || fn.includes('cashier'),
+            'suppliers': false,
+            'end-of-day': fn.includes('manager'),
+            'applicants': fn.includes('manager') && auth.company?.settings?.managerAccess?.applications === true, 'governance': false
         };
 
         return Boolean(map[page] || (page === 'permissions' && role === 'employer'));

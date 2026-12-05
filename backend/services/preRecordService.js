@@ -6,7 +6,9 @@ const PreRecord = require('../models/PreRecord');
 const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const auditHelper = require('../utils/auditHelper');
-const { nextSequence, alphaCode, nextSequentialCode } = require('./sequenceService');
+const AccountingEntry = require('../models/AccountingEntry');
+const ledgerService = require('./ledgerService');
+const { nextNamedCode, nextSequentialCode } = require('./sequenceService');
 
 function validImageReference(value) {
     return !value || ((typeof value === 'string') && value.length <= 1100000 &&
@@ -18,7 +20,8 @@ function resolvePurchaseBranch(user, warehouse) {
     if (!destinationBranch) throw Object.assign(new Error('The selected warehouse is not assigned to a branch'), { status: 400 });
     if (user.role !== 'employer') {
         if (!user.branch) throw Object.assign(new Error('Your employee account must be assigned to a branch before recording purchases'), { status: 403 });
-        if (String(user.branch) !== String(destinationBranch)) throw Object.assign(new Error('You can only record purchases for a warehouse in your assigned branch'), { status: 403 });
+        const centralServesUser = warehouse.isCentral && (warehouse.servedBranches || []).some(branch => String(branch?._id || branch) === String(user.branch));
+        if (String(user.branch) !== String(destinationBranch) && !centralServesUser) throw Object.assign(new Error('You can only record purchases for a warehouse in your assigned branch or a central warehouse that serves it'), { status: 403 });
     }
     return destinationBranch;
 }
@@ -135,8 +138,7 @@ async function createPreRecord(req, data) {
         if (!Number.isFinite(unitCost) || unitCost < 0) {
             throw { status: 400, message: `Item ${idx + 1}: unit cost required` };
         }
-        const initial = String(item.itemName).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
-        const itemCode = String(item.itemCode || `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`).toUpperCase();
+        const itemCode = String(item.itemCode || await nextNamedCode(Inventory, 'itemCode', req.user.company, 'inventory', item.itemName, 'ITM')).toUpperCase();
         if (processedItems.some(existing => existing.itemCode === itemCode)) throw { status: 400, message: `Item code '${itemCode}' appears more than once in this purchase` };
         processedItems.push({
             itemCode,
@@ -156,7 +158,7 @@ async function createPreRecord(req, data) {
     }
 
     const preRecord = new PreRecord({
-        preRecordId: await nextSequentialCode(PreRecord, 'preRecordId', req.user.company, 'pre-record', 'PR', 5),
+        preRecordId: await nextSequentialCode(PreRecord, 'preRecordId', req.user.company, 'pre-record', 'PUR', 4),
         company: req.user.company,
         branch: purchaseBranch,
         warehouse: wh._id,
@@ -214,8 +216,7 @@ async function updatePreRecord(req, id, data) {
             if (!Number.isFinite(unitCost) || unitCost < 0 || (cartons !== null && (!Number.isFinite(cartonPrice) || cartonPrice < 0))) {
                 throw { status: 400, message: `Item ${idx + 1}: enter a valid purchase cost` };
             }
-            const initial = String(item.itemName).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, '') || 'I';
-            const itemCode = String(item.itemCode || `${initial}${alphaCode(await nextSequence(req.user.company, `inventory:${initial}`), 4)}`).toUpperCase();
+            const itemCode = String(item.itemCode || await nextNamedCode(Inventory, 'itemCode', req.user.company, 'inventory', item.itemName, 'ITM')).toUpperCase();
             if (updatedItems.some(existing => existing.itemCode === itemCode)) throw { status: 400, message: `Item code '${itemCode}' appears more than once in this purchase` };
             updatedItems.push({
                 itemCode,
@@ -357,6 +358,14 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [] } = {}) {
         entityName: pr.preRecordId
     });
 
+    // A confirmed purchase is a cash expense on the purchase date. The
+    // reference check keeps retries from recording the same expense twice.
+    const existingExpense = await AccountingEntry.findOne({ company: pr.company, reference: pr.preRecordId, type: 'expense' });
+    if (!existingExpense && Number(pr.totalCost) > 0) {
+        const expense = await AccountingEntry.create({ company: pr.company, branch: pr.branch, type: 'expense', category: 'inventory_purchase', description: `Purchase ${pr.preRecordId}`, amount: Number(pr.totalCost), date: pr.purchaseDate || new Date(), reference: pr.preRecordId, counterparty: pr.supplier?.name || '', createdBy: req.user._id, status: 'approved', approvedBy: req.user._id, approvedAt: new Date() });
+        await ledgerService.postAccountingEntry(expense, req.user._id);
+    }
+
     return pr.toPublicJSON('shop_buyer');
 }
 
@@ -387,6 +396,16 @@ async function rejectPreRecord(req, id, reason) {
     return pr.toPublicJSON('shop_buyer');
 }
 
+async function cancelPreRecord(req, id) {
+    const pr = await PreRecord.findOne({ _id: id, company: req.user.company, buyer: req.user._id });
+    if (!pr) throw { status: 404, message: 'Pending purchase not found' };
+    if (pr.status !== 'pending') throw { status: 400, message: `Cannot cancel: status is '${pr.status}'` };
+    pr.cancel();
+    await pr.save();
+    await auditHelper.log(req, { action: 'PRE_RECORD_CANCEL', entityType: 'PreRecord', entityId: pr._id, entityName: pr.preRecordId, severity: 'warning' });
+    return pr.toPublicJSON('shop_buyer');
+}
+
 async function releaseStaleConfirmations(maxAgeMs = 60 * 60 * 1000) {
     const PreRecord = require('../models/PreRecord');
     const cutoff = new Date(Date.now() - maxAgeMs);
@@ -398,4 +417,4 @@ async function releaseStaleConfirmations(maxAgeMs = 60 * 60 * 1000) {
     return stale.length;
 }
 
-module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, releaseStaleConfirmations, resolvePurchaseBranch };
+module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, cancelPreRecord, releaseStaleConfirmations, resolvePurchaseBranch };

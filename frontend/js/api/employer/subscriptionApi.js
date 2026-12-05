@@ -1,6 +1,6 @@
 const subscriptionApi = {
-    current: () => api.get('/subscriptions/current'),
-    plans: () => api.get('/subscriptions/plans'),
-    payments: () => api.get('/subscriptions/payments'),
-    requestPayment: data => api.post('/subscriptions/payments', data)
+    current: () => api.get('/subscription/current'),
+    plans: () => api.get('/subscription/plans'),
+    payments: () => api.get('/subscription/payments'),
+    requestPayment: data => api.post('/subscription/payments', data)
 };

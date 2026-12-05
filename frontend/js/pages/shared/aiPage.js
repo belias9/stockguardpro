@@ -1,77 +1,269 @@
 class AIPage {
     async render(container) {
-        const roles = auth.user?.activeRoles || [];
-        const isEmployer = auth.user?.role === 'employer';
-        const isManager = roles.includes('manager');
-        const isMainStock = roles.includes('stock') && auth.user?.isMainStock;
-        const title = isEmployer ? 'Company Business Assistant' : isManager ? 'Branch Management Assistant' : isMainStock ? 'Main Stock Assistant' : 'Stock Assistant';
-        const intro = isEmployer ? 'Review company-wide business and stock information.' : isManager ? 'Ask about your branch stock and operations.' : isMainStock ? 'Check stock and get help validating new item details.' : 'Ask about stock available to your branch.';
-        container.innerHTML = `
-            <div class="card mb-4">
-                <div class="card-body">
-                    <div class="flex items-center gap-3">
-                        <div style="width:48px;height:48px;border-radius:50%;background:var(--primary-color);display:flex;align-items:center;justify-content:center;">
-                            <i class="fas fa-robot" style="color:white;font-size:1.25rem;"></i>
-                        </div>
-                        <div>
-                            <h3>${title}</h3>
-                            <p class="text-sm text-secondary">${intro}</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div class="card mb-4">
-                <div class="card-header"><h3><i class="fas fa-search"></i> Ask About Stock</h3></div>
-                <div class="card-body">
-                    <div class="flex gap-2">
-                        <input type="text" id="ai-query" placeholder="e.g. How many items do we have?" class="flex-1">
-                        <button class="btn btn-primary" onclick="pageAI.ask()"><i class="fas fa-paper-plane"></i> Ask</button>
-                    </div>
-                    <div id="ai-response" class="mt-3"></div>
-                    ${isEmployer ? '<div class="flex gap-2 mt-3"><button class="btn btn-secondary" onclick="pageAI.companyInsights()"><i class="fas fa-chart-line"></i> Analyze company data</button><button class="btn btn-secondary" onclick="pageAI.predict()"><i class="fas fa-chart-line"></i> Predict stock demand</button><button class="btn btn-secondary" onclick="pageAI.whatsappAnalysis()"><i class="fab fa-whatsapp"></i> WhatsApp group analysis</button></div><p class="text-sm text-secondary mt-2">AI research and predictions are advisory and depend on available records and configured AI credentials.</p>' : ''}
-                    ${isMainStock ? '<div class="mt-3"><label for="ai-item-input">Describe a new item for validation</label><input id="ai-item-input" placeholder="e.g. 20 cartons of cooking oil, 1L"><button class="btn btn-secondary mt-2" onclick="pageAI.assistItem()">Suggest item details</button><div id="ai-item-response"></div></div>' : ''}
-                </div>
-            </div>
-        `;
-    }
-
-    async companyInsights() {
-        const out=document.getElementById('ai-response');out.innerHTML=ui.loader();
-        try { const dash=await dashboardApi.overview();const res=await aiApi.insights(dash.overview||{});out.innerHTML=`<pre>${utils.escapeHtml(JSON.stringify(res,null,2))}</pre>`; }
-        catch(err){out.innerHTML=`<p class="text-danger">${utils.escapeHtml(err.message)}</p>`;}
-    }
-
-    async predict() {
-        const out = document.getElementById('ai-response'); out.innerHTML = ui.loader();
-        try { const res = await aiApi.predict([]); out.innerHTML = `<pre>${utils.escapeHtml(JSON.stringify(res.predictions, null, 2))}</pre>`; }
-        catch (err) { out.innerHTML = `<p class="text-danger">${utils.escapeHtml(err.message)}</p>`; }
-    }
-
-    async whatsappAnalysis() {
-        const out=document.getElementById('ai-response');out.innerHTML=ui.loader();
-        try { const res=await api.get('/whatsapp/analysis?limit=50'); out.innerHTML=`<pre>${utils.escapeHtml(JSON.stringify(res.records||[],null,2))}</pre>`; }
-        catch(err){out.innerHTML=`<p class="text-danger">${utils.escapeHtml(err.message)}</p>`;}
-    }
-
-    async assistItem() {
-        const input=document.getElementById('ai-item-input')?.value?.trim();if(!input)return;
-        const out=document.getElementById('ai-item-response');out.innerHTML=ui.loader();
-        try { const res=await aiApi.assistInput({description:input});out.innerHTML=`<pre>${utils.escapeHtml(JSON.stringify(res.assistance,null,2))}</pre>`; }
-        catch(err){out.innerHTML=`<p class="text-danger">${utils.escapeHtml(err.message)}</p>`;}
-    }
-
-    async ask() {
-        const q = document.getElementById('ai-query').value;
-        if (!q) return;
-        const out = document.getElementById('ai-response');
-        out.innerHTML = '<div class="loading-spinner" style="width:24px;height:24px;"></div>';
+        const employer = auth.user?.role === 'employer';
+        this.isEmployer = employer;
+        const manager = auth.user?.activeRoles?.includes('manager');
+        if (!employer && !manager) {
+            this.renderLegacy(container, false);
+            return;
+        }
         try {
-            const res = await aiApi.stockQuery(q);
-            out.innerHTML = `<div class="p-3 rounded" style="background:var(--bg-primary);"><pre class="text-sm">${utils.escapeHtml(JSON.stringify(res.result, null, 2))}</pre></div>`;
+            const status = await aiApi.generalManagerStatus();
+            this.services = new Set(status.allowedServices || []);
+            if (employer && this.services.size === 0) {
+                container.innerHTML = `<div class="card"><div class="card-body"><h2>AI General Manager</h2><div class="alert alert-warning"><strong>${utils.escapeHtml(status.planName || 'Your subscription plan')} includes Master AI, but no AI services are selected.</strong><p>Ask the platform administrator to edit this plan and select the Master AI services the company should receive. The company subscription is ${utils.escapeHtml(status.subscriptionStatus || 'active')}.</p><button class="btn btn-secondary" onclick="router.navigate('subscription')">View subscription</button></div></div></div>`;
+                return;
+            }
         } catch (err) {
-            out.innerHTML = `<p class="text-danger">${utils.escapeHtml(err.message)}</p>`;
+            if ([402, 403, 423].includes(err.status)) {
+                this.renderLegacy(container, employer, err);
+                return;
+            }
+            throw err;
+        }
+        container.innerHTML = `
+            <div class="card mb-4"><div class="card-body"><div class="flex items-center gap-3"><div style="width:48px;height:48px;border-radius:50%;background:var(--primary-color);display:flex;align-items:center;justify-content:center"><i class="fas fa-brain" style="color:white;font-size:1.25rem"></i></div><div><h2>AI General Manager</h2><p class="text-sm text-secondary">Verified business intelligence, recommendations and management review.</p></div></div></div></div>
+            <div id="ai-gm-status" class="mb-3"></div><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mb-4" id="ai-gm-metrics"></div>
+            <div class="card mb-4" id="ai-gm-comparison-card"><div class="card-header flex justify-between items-center"><h3>Equivalent period comparison</h3><select id="ai-gm-comparison-period" onchange="pageAI.loadCalendarComparison()"><option value="day">Today vs yesterday</option><option value="week">This week vs last week</option><option value="month">This month vs last month</option><option value="year">This year vs last year</option></select></div><div class="card-body" id="ai-gm-comparison"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-diagram-project"></i> Integrated business assessment</h3></div><div class="card-body"><div id="ai-gm-assessment"><div class="loading-spinner"></div></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-comments"></i> Ask the business records</h3></div><div class="card-body"><div class="flex gap-2"><input id="ai-gm-command" class="flex-1" maxlength="500" placeholder="e.g. Compare this period's sales or show stock risks"><button class="btn btn-primary" onclick="pageAI.command()"><i class="fas fa-paper-plane"></i> Ask</button></div><div id="ai-gm-answer" class="mt-3"></div></div></div>
+            <div id="ai-gm-report-actions" class="mb-3"><button class="btn btn-secondary" onclick="pageAI.generateReport()"><i class="fas fa-file-lines"></i> Generate management report</button><button class="btn btn-secondary ml-2" onclick="pageAI.exportReport()"><i class="fas fa-download"></i> Export CSV</button><button class="btn btn-secondary ml-2" onclick="pageAI.exportPdfReport()"><i class="fas fa-file-pdf"></i> Export PDF</button><span id="ai-gm-connectivity" class="text-sm text-secondary ml-2"></span></div><div id="ai-gm-report" class="mb-4"></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-triangle-exclamation"></i> Findings and recommendations</h3></div><div class="card-body" id="ai-gm-findings"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-chart-line"></i> Forecasts</h3></div><div class="card-body" id="ai-gm-predictions"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-users-gear"></i> Workforce, customer and supplier signals</h3></div><div class="card-body" id="ai-gm-domains"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-chart-column"></i> Sales, financial and inventory intelligence</h3></div><div class="card-body" id="ai-gm-extended"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-receipt"></i> Receipt investigations</h3></div><div class="card-body" id="ai-gm-receipts"><div class="loading-spinner"></div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-shield-halved"></i> Approval queue and activity</h3></div><div class="card-body" id="ai-gm-governance"><div class="loading-spinner"></div></div></div>
+            ${employer ? '<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-sliders"></i> Employer AI controls</h3></div><div class="card-body" id="ai-gm-config"><div class="loading-spinner"></div></div></div>' : ''}
+            <p class="text-sm text-secondary">The General Manager analyses recorded data. It does not approve payments, alter stock, change payroll or execute sensitive operations without an authorised workflow.</p>`;
+        const has = service => this.services.has(service);
+        const setCardVisibility = (id, visible) => { const element = document.getElementById(id); if (element) (element.closest('.card') || element).hidden = !visible; };
+        setCardVisibility('ai-gm-assessment', has('business_overview'));
+        setCardVisibility('ai-gm-comparison', has('business_overview'));
+        setCardVisibility('ai-gm-command', has('business_chat'));
+        setCardVisibility('ai-gm-findings', has('business_overview'));
+        setCardVisibility('ai-gm-predictions', has('predictive_analytics'));
+        setCardVisibility('ai-gm-domains', ['workforce_intelligence','customer_intelligence','purchasing_supplier_intelligence'].some(has));
+        setCardVisibility('ai-gm-extended', ['sales_intelligence','financial_intelligence','inventory_intelligence'].some(has));
+        setCardVisibility('ai-gm-receipts', has('receipt_investigations'));
+        setCardVisibility('ai-gm-governance', has('business_chat'));
+        document.getElementById('ai-gm-metrics').hidden = !has('business_overview');
+        document.getElementById('ai-gm-report-actions').hidden = !has('management_reports');
+        if (!status.aiEnabled && employer) {
+            document.getElementById('ai-gm-status').innerHTML = '<div class="alert alert-warning">The AI General Manager is disabled. Use Employer AI controls below to enable it. Business data will load after it is enabled.</div>';
+            await this.loadConfig();
+            await this.mountScheduleControls();
+            return;
+        }
+        const jobs = [this.loadStatus()];
+        if (has('business_overview')) jobs.push(this.loadOverview(), this.loadAssessment(), this.loadCalendarComparison());
+        if (has('predictive_analytics')) jobs.push(this.loadPredictions());
+        if (['workforce_intelligence','customer_intelligence','purchasing_supplier_intelligence'].some(has)) jobs.push(this.loadDomains());
+        if (['sales_intelligence','financial_intelligence','inventory_intelligence'].some(has)) jobs.push(this.loadExtendedIntelligence());
+        if (has('receipt_investigations')) jobs.push(this.loadInvestigations());
+        if (has('business_chat')) jobs.push(this.loadGovernance(employer));
+        if (employer) jobs.push(this.loadConfig());
+        await Promise.all(jobs);
+        if (employer) await this.mountScheduleControls();
+    }
+
+    async mountScheduleControls() {
+        const out = document.getElementById('ai-gm-config');
+        if (!out || document.getElementById('ai-report-schedule-controls')) return;
+        try {
+            const res = await aiApi.generalManagerConfig();
+            const schedules = res.config?.reportSchedules || {};
+            const delivery = res.config?.reportDelivery || {};
+            out.insertAdjacentHTML('beforeend', `<hr><div id="ai-report-schedule-controls"><h4>Scheduled management reports</h4><p class="text-sm text-secondary">Reports run at the configured UTC hour and are recorded in AI activity. Email/WhatsApp delivery is queued only after the corresponding provider is configured.</p><label class="flex items-center gap-2 mb-2"><input id="ai-report-daily" type="checkbox" ${schedules.daily ? 'checked' : ''}> Daily report</label><label class="flex items-center gap-2 mb-2"><input id="ai-report-weekly" type="checkbox" ${schedules.weekly ? 'checked' : ''}> Weekly report</label><label class="flex items-center gap-2 mb-2"><input id="ai-report-monthly" type="checkbox" ${schedules.monthly ? 'checked' : ''}> Monthly report</label><label class="block mb-2">Run hour (UTC)<input id="ai-report-hour" type="number" min="0" max="23" value="${Number.isInteger(res.config?.reportScheduleHourUtc) ? res.config.reportScheduleHourUtc : 6}"></label><label class="block mb-2">Weekly day (0 Sunday – 6 Saturday)<input id="ai-report-weekday" type="number" min="0" max="6" value="${Number.isInteger(res.config?.weeklyReportDayUtc) ? res.config.weeklyReportDayUtc : 1}"></label><label class="block mb-2">Monthly day (1–28)<input id="ai-report-monthday" type="number" min="1" max="28" value="${Number.isInteger(res.config?.monthlyReportDayUtc) ? res.config.monthlyReportDayUtc : 1}"></label><label class="flex items-center gap-2 mb-2"><input id="ai-report-email" type="checkbox" ${delivery.email ? 'checked' : ''}> Email delivery (provider required)</label><label class="flex items-center gap-2 mb-2"><input id="ai-report-whatsapp" type="checkbox" ${delivery.whatsapp ? 'checked' : ''}> WhatsApp delivery (provider required)</label></div>`);
+        } catch (_) { /* Existing controls remain usable if the optional schedule panel cannot load. */ }
+    }
+
+    renderLegacy(container, employer, accessError) {
+        const entitlementMessage = accessError?.status === 402 ? 'The Master AI General Manager is available only when the company has an active subscription to a plan that includes it. Adding the feature to a plan alone does not activate a company subscription.' : accessError?.status === 423 ? 'The AI General Manager is disabled in company controls.' : 'The existing AI assistant remains available.';
+        container.innerHTML = `<div class="card mb-4"><div class="card-body"><div class="flex items-center gap-3"><div style="width:48px;height:48px;border-radius:50%;background:var(--primary-color);display:flex;align-items:center;justify-content:center"><i class="fas fa-robot" style="color:white;font-size:1.25rem"></i></div><div><h2>AI Assistant</h2><p class="text-sm text-secondary">${employer ? utils.escapeHtml(entitlementMessage) : 'Ask about stock available to your permitted branch.'}</p></div></div>${employer && accessError?.status === 402 ? '<button class="btn btn-secondary mt-2" onclick="router.navigate(\'subscription\')">Review subscription</button>' : ''}</div></div><div class="card"><div class="card-header"><h3><i class="fas fa-search"></i> Stock assistant</h3></div><div class="card-body"><div class="flex gap-2"><input id="ai-query" class="flex-1" placeholder="How many items do we have?"><button class="btn btn-primary" onclick="pageAI.askStock()">Ask</button></div><div id="ai-response" class="mt-3"></div>${employer ? '<div class="flex gap-2 mt-3"><button class="btn btn-secondary" onclick="pageAI.companyInsights()">Analyze company data</button><button class="btn btn-secondary" onclick="pageAI.predictLegacy()">Predict stock demand</button></div>' : ''}</div></div>`;
+    }
+
+    async companyInsights() { const out = document.getElementById('ai-response'); out.innerHTML = ui.loader(); try { const res = await aiApi.insights({}); out.innerHTML = `<pre>${utils.escapeHtml(JSON.stringify(res, null, 2))}</pre>`; } catch (err) { out.innerHTML = `<p class="text-danger">${utils.escapeHtml(err.message)}</p>`; } }
+    async predictLegacy() { const out = document.getElementById('ai-response'); out.innerHTML = ui.loader(); try { const res = await aiApi.predict([]); out.innerHTML = `<pre>${utils.escapeHtml(JSON.stringify(res.predictions, null, 2))}</pre>`; } catch (err) { out.innerHTML = `<p class="text-danger">${utils.escapeHtml(err.message)}</p>`; } }
+
+    async loadOverview() {
+        try { const res = await aiApi.generalManagerOverview(); const c = res.snapshot.current; document.getElementById('ai-gm-status').innerHTML = `<span class="badge badge-success">Live analysis · ${new Date(res.snapshot.generatedAt).toLocaleString()}</span> <span class="text-sm text-secondary">${res.provider} provider · actual company records</span>`; const metrics = [['Revenue', c.revenue], ['Gross profit', c.grossProfit], ['Approved expenses', c.expenses], ['Low stock', c.inventory?.lowStock]].filter(([, value]) => value !== undefined); document.getElementById('ai-gm-metrics').innerHTML = metrics.map(([label, value]) => `<div class="card"><div class="card-body"><div class="text-sm text-secondary">${label}</div><div class="text-xl font-bold">${this.moneyOrNumber(value)}</div></div></div>`).join(''); this.renderFindings(res.findings || []); }
+        catch (err) { document.getElementById('ai-gm-status').innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; document.getElementById('ai-gm-findings').innerHTML = '<p class="text-secondary">No findings could be loaded.</p>'; }
+    }
+
+    async loadAssessment() {
+        const out = document.getElementById('ai-gm-assessment');
+        if (!out) return;
+        try {
+            const res = await aiApi.generalManagerAssessment();
+            const a = res.assessment;
+            const facts = a.classifications.verifiedFacts;
+            const stats = a.classifications.calculatedStatistics;
+            const forecast = a.classifications.predictions;
+            const context = a.businessContext;
+            const esc = value => utils.escapeHtml(String(value ?? '—'));
+            const domains = a.domains;
+            const engineGroups = [
+                ['Analysis', a.architecture.engines.filter(engine => ['analysis', 'orchestration'].includes(engine.layer))],
+                ['Governance and safety', a.architecture.engines.filter(engine => ['governance', 'security'].includes(engine.layer))],
+                ['Context and reporting', a.architecture.engines.filter(engine => ['context', 'presentation', 'decision_support'].includes(engine.layer))]
+            ];
+            out.innerHTML = `
+                <p class="text-sm text-secondary">Actual company records · ${a.scope.branch ? 'selected branch' : 'all accessible company branches'} · period ${new Date(a.period.start).toLocaleDateString()}–${new Date(a.period.end).toLocaleDateString()} · generated ${new Date(a.generatedAt).toLocaleString()}</p>
+                ${facts && stats ? `<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3"><div><strong>Verified records</strong><p>${facts.confirmedReceipts} confirmed receipts · ${facts.inventoryItems} active inventory items · ${facts.lowStockItems} low stock · ${facts.outOfStockItems} out of stock</p></div><div><strong>Calculated results</strong><p>Revenue ${this.moneyOrNumber(stats.revenue)} · gross profit ${this.moneyOrNumber(stats.grossProfit)} · approved expenses ${this.moneyOrNumber(stats.approvedOperatingExpenses)}</p></div><div><strong>Prediction</strong><p>${forecast ? `Revenue estimate ${this.moneyOrNumber(forecast.estimatedRevenue)} over ${forecast.forecastPeriodDays} days · ${esc(forecast.confidence)} confidence` : 'Unavailable'}</p></div></div>` : '<p class="text-secondary">Core business totals are unavailable for this request.</p>'}
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3"><div><strong>Sales</strong><p>${domains.sales ? `${domains.sales.productCount} products · ${domains.sales.cashierCount} cashier records` : 'Unavailable'}</p></div><div><strong>Finance and purchasing</strong><p>${domains.finance ? `${domains.finance.approvedExpenseCategories} approved expense categories · ${domains.finance.confirmedPurchaseGroups} confirmed purchase groups` : 'Unavailable'}</p></div><div><strong>Workforce, customers and suppliers</strong><p>${domains.workforce ? `${domains.workforce.employees} employees · ${domains.workforce.repeatedLateness} repeated-lateness signals` : 'Workforce unavailable'} · ${domains.customers ? `${domains.customers.totalCustomers} customers` : 'customers unavailable'} · ${domains.suppliers ? `${domains.suppliers.supplierCount} suppliers` : 'suppliers unavailable'}</p></div></div>
+                ${context ? `<details class="mb-3"><summary>Business structure and data context</summary><p>${context.company ? `${esc(context.company.name)} · ${esc(context.company.currency)} · ${esc(context.company.timezone)}` : 'Company profile unavailable'}</p><div class="grid grid-cols-1 md:grid-cols-2 gap-3"><div><h5>Branches and locations</h5>${context.structure.branches.map(branch => `<div class="border p-2 mb-1">${esc(branch.name)} (${esc(branch.code)}) · ${esc(branch.warehouses)} warehouse(s) · ${esc(branch.stores)} store(s)</div>`).join('') || '<p class="text-secondary">No active branches in this scope.</p>'}<p>${esc(context.structure.activeEmployees)} active employees</p><div class="text-sm">${context.structure.employeesByResponsibility.map(row => `${esc(row.responsibility)}: ${esc(row.employees)}`).join(' · ')}</div></div><div><h5>Inventory by category</h5>${context.catalog.categories.slice(0, 10).map(category => `<div class="flex justify-between border p-2 mb-1"><span>${esc(category.category)}</span><span>${esc(category.itemRecords)} item records · ${esc(category.lowStock)} low stock</span></div>`).join('') || '<p class="text-secondary">No active inventory records.</p>'}</div></div><h5>Recent branch sales by confirmed receipts</h5>${context.branchPerformance.slice(0, 5).map(branch => `<div class="flex justify-between border p-2 mb-1"><span>${esc(branch.branch)} · ${esc(branch.receipts)} receipts</span><span>${this.moneyOrNumber(branch.revenue)}</span></div>`).join('') || '<p class="text-secondary">No confirmed branch sales in this period.</p>'}<ul class="text-sm text-secondary">${context.dataRelationships.map(esc).map(item => `<li>${item}</li>`).join('')}</ul></details>` : ''}
+                <h4>Recommendations for management review</h4>${a.classifications.recommendations.length ? `<ul>${a.classifications.recommendations.slice(0, 6).map(r => `<li><span class="badge">${esc(r.priority)}</span> ${esc(r.action)}</li>`).join('')}</ul>` : '<p class="text-secondary">No recommendations were generated from the available records.</p>'}
+                ${a.classifications.unverifiedAnomalies.length ? `<h4>Unverified signals</h4><ul>${a.classifications.unverifiedAnomalies.slice(0, 5).map(x => `<li><strong>${esc(x.title)}:</strong> ${esc(x.summary)}</li>`).join('')}</ul>` : ''}
+                <details class="mt-3"><summary>Architecture modules (${a.architecture.implementedCount} implemented · ${a.architecture.partialCount} partial)</summary>${engineGroups.map(([title, engines]) => `<h5 class="mt-2">${esc(title)}</h5><div class="grid grid-cols-1 md:grid-cols-2 gap-1">${engines.map(engine => `<div class="text-sm"><span class="badge ${engine.state === 'implemented' ? 'badge-success' : 'badge-warning'}">${esc(engine.state)}</span> ${esc(engine.name)} <span class="text-secondary">· ${esc(engine.integration)}</span></div>`).join('')}</div>`).join('')}</details>
+                ${a.limitations.length ? `<p class="text-sm text-secondary mt-3">${a.limitations.map(esc).join(' ')}</p>` : ''}
+            `;
+            if (domains.sales || domains.finance || domains.inventory) {
+                document.getElementById('ai-gm-predictions').innerHTML = forecast ? `<p>Next ${forecast.forecastPeriodDays} days: estimated revenue <strong>${this.moneyOrNumber(forecast.estimatedRevenue)}</strong>. Confidence: ${esc(forecast.confidence)}.</p>${(forecast.highUrgencyProducts || []).map(item => `<div class="border p-2 mb-1">${esc(item.name)} · ${item.daysRemaining === null ? 'no days estimate' : `${esc(item.daysRemaining)} days remaining`} · review suggested order ${esc(item.recommendedOrder)}</div>`).join('') || '<p class="text-secondary">No high-urgency item forecast.</p>'}<p class="text-sm text-secondary">A forecast only; it does not order stock or change quantities.</p>` : '<p class="text-secondary">Predictions unavailable.</p>';
+                document.getElementById('ai-gm-domains').innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div><h4>Workforce</h4><p>${domains.workforce ? `${domains.workforce.employees} employees · ${domains.workforce.repeatedLateness} repeated lateness signals · ${domains.workforce.missingRecords} estimated missing records` : 'Unavailable'}</p></div><div><h4>Customers</h4><p>${domains.customers ? `${domains.customers.totalCustomers} total · ${domains.customers.activeCustomers} active · ${domains.customers.inactiveCustomers} inactive` : 'Unavailable'}</p></div><div><h4>Suppliers</h4><p>${domains.suppliers ? `${domains.suppliers.supplierCount} suppliers · ${domains.suppliers.pendingPurchases} pending purchases` : 'Unavailable'}</p></div></div><p class="text-sm text-secondary mt-2">These are operational signals for authorised review, not automatic employment or payroll decisions.</p>`;
+                document.getElementById('ai-gm-extended').innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div><h4>Sales</h4><p>${domains.sales ? `${domains.sales.productCount} products with confirmed sales and ${domains.sales.cashierCount} cashier records.` : 'Unavailable'}</p></div><div><h4>Finance</h4><p>${domains.finance ? `${domains.finance.approvedExpenseCategories} approved expense categories; ${domains.finance.confirmedPurchaseGroups} confirmed purchase groups.` : 'Unavailable'}</p></div><div><h4>Inventory</h4><p>${domains.inventory ? `${domains.inventory.lowStock.length} low stock; ${domains.inventory.outOfStock.length} out of stock; ${domains.inventory.fastMoving.length} fast moving.` : 'Unavailable'}</p></div></div>`;
+            }
+        } catch (err) {
+            out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`;
+            for (const id of ['ai-gm-predictions', 'ai-gm-domains', 'ai-gm-extended']) {
+                const target = document.getElementById(id);
+                if (target) target.innerHTML = '<p class="text-secondary">Integrated analysis unavailable.</p>';
+            }
         }
     }
-}
 
+    renderFindings(findings) { const out = document.getElementById('ai-gm-findings'); if (!findings.length) { out.innerHTML = '<p class="text-secondary">No current findings were generated from the available records.</p>'; return; } out.innerHTML = findings.map(f => `<div class="card mb-2"><div class="card-body"><div class="flex justify-between gap-2"><div><span class="badge">${utils.escapeHtml(f.kind)}</span> <span class="badge">${utils.escapeHtml(f.priority)}</span> <span class="badge">${utils.escapeHtml(f.status || 'open')}</span><h4 class="mt-2">${utils.escapeHtml(f.title)}</h4><p>${utils.escapeHtml(f.summary)}</p><div class="text-sm text-secondary">Evidence: ${(f.evidence || []).map(e => `${utils.escapeHtml(e.label)}=${utils.escapeHtml(String(e.value))}`).join(' · ')}</div></div>${f.status === 'open' || !f.status ? `<button class="btn btn-secondary" onclick="pageAI.acknowledge('${f._id}')">Acknowledge</button>` : ''}</div></div></div>`).join(''); }
+    async loadPredictions() { const out = document.getElementById('ai-gm-predictions'); try { const res = await aiApi.generalManagerPredictions(); const p = res.predictions; const moneyRange = range => range ? `${this.moneyOrNumber(range.low)}–${this.moneyOrNumber(range.high)}` : 'unavailable'; const expense = p.financial?.operatingExpenseRunRate; const purchases = p.financial?.confirmedPurchaseSpendRunRate; out.innerHTML = `<p>Next ${p.forecastDays} days: estimated revenue <strong>${this.moneyOrNumber(p.sales.forecastRevenue)}</strong> (approximate range ${moneyRange(p.sales.approximate95PercentRange)}). Confidence: ${utils.escapeHtml(p.confidence)}. Based on ${p.historicalDays} days of records.</p><div class="grid grid-cols-1 md:grid-cols-2 gap-3"><div class="border p-2"><strong>Approved operating expense run rate</strong><p>${expense ? `${this.moneyOrNumber(expense.projectedTotal)} (approximate range ${moneyRange(expense.approximate95PercentRange)})` : 'No estimate available'}</p><small>${expense?.activeDays || 0} days with approved expense records · ${utils.escapeHtml(expense?.confidence || 'low')} confidence</small></div><div class="border p-2"><strong>Confirmed purchase spend run rate</strong><p>${purchases ? `${this.moneyOrNumber(purchases.projectedTotal)} (approximate range ${moneyRange(purchases.approximate95PercentRange)})` : 'No estimate available'}</p><small>${purchases?.activeDays || 0} days with confirmed purchases · ${utils.escapeHtml(purchases?.confidence || 'low')} confidence</small></div></div>${p.limitations.length ? `<p class="text-warning">${p.limitations.map(utils.escapeHtml).join(' ')}</p>` : ''}<h4>Products requiring review</h4>${p.products.slice(0, 10).map(i => `<div class="flex justify-between border p-2 mb-1"><span>${utils.escapeHtml(i.name)} <small>${utils.escapeHtml(i.itemCode || '')}</small></span><span>${utils.escapeHtml(i.urgency)} · ${i.daysRemaining === null ? 'no recent demand' : `${i.daysRemaining} days remaining`} · order ${i.recommendedOrder}</span></div>`).join('') || '<p class="text-secondary">Not enough recorded movement to forecast products.</p>'}<div class="text-sm text-secondary mt-2">These are run-rate estimates, not profit or cash-flow forecasts. They do not place orders or change stock.</div>`; } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; } }
+    async loadDomains() { const out = document.getElementById('ai-gm-domains'); try { const [w, c, s] = await Promise.all([aiApi.generalManagerWorkforce(), aiApi.generalManagerCustomers(), aiApi.generalManagerSuppliers()]); const wr = w.report; const cr = c.report; const sr = s.report; out.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div><h4>Workforce</h4><p>${wr.employees} employees · ${wr.repeatedLateness} repeated-lateness signal(s) · ${wr.missingRecords} missing record estimate(s).</p></div><div><h4>Customers</h4><p>${cr.totalCustomers} customers · ${cr.activeCustomers} active in period · ${cr.inactiveCustomers} inactive.</p></div><div><h4>Suppliers</h4><p>${sr.suppliers.length} suppliers with purchase records · ${sr.suppliers.reduce((n, x) => n + x.pending, 0)} pending purchase record(s).</p></div></div><p class="text-sm text-secondary mt-2">These are operational signals for authorised human review, not unsupported accusations or automatic payroll decisions.</p>`; } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; } }
+    async loadStatus() { try { const res = await aiApi.generalManagerStatus(); document.getElementById('ai-gm-connectivity').textContent = `Mode: ${res.mode} · provider: ${res.providerConfigured ? 'configured' : 'deterministic fallback'} · sync: ${res.synchronization.state}`; } catch (err) { document.getElementById('ai-gm-connectivity').textContent = 'Status unavailable'; } }
+    async generateReport() { const out = document.getElementById('ai-gm-report'); out.innerHTML = ui.loader(); try { const res = await aiApi.generalManagerReport(); out.innerHTML = `<div class="card"><div class="card-body"><h3>Management report</h3><p>${utils.escapeHtml(res.report.executiveSummary)}</p><p class="text-sm text-secondary">Generated ${new Date(res.report.generatedAt).toLocaleString()}. Findings and forecasts are included above and remain advisory.</p></div></div>`; } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; } }
+    async exportReport() { try { const headers = { Authorization: `Bearer ${auth.token}` }; if (auth.selectedBranch) headers['X-Branch-Id'] = auth.selectedBranch.id; const response = await fetch(`${CONFIG.API_BASE_URL}/ai/general-manager/report.csv`, { headers, credentials: 'include' }); if (!response.ok) throw new Error('Report export failed'); const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'stockguardpro-management-report.csv'; link.click(); URL.revokeObjectURL(url); } catch (err) { ui.showToast('error', 'Export failed', err.message); } }
+    async exportPdfReport() { try { const headers = { Authorization: `Bearer ${auth.token}` }; if (auth.selectedBranch) headers['X-Branch-Id'] = auth.selectedBranch.id; const response = await fetch(`${CONFIG.API_BASE_URL}/ai/general-manager/report.pdf`, { headers, credentials: 'include' }); if (!response.ok) throw new Error('PDF report export failed'); const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'stockguardpro-management-report.pdf'; link.click(); URL.revokeObjectURL(url); } catch (err) { ui.showToast('error', 'PDF export failed', err.message); } }
+
+    async command() { const input = document.getElementById('ai-gm-command'); const command = input.value.trim(); if (!command) return; const out = document.getElementById('ai-gm-answer'); out.innerHTML = ui.loader(); try { const res = await aiApi.generalManagerCommand(command); out.innerHTML = `<div class="alert alert-info"><strong>${utils.escapeHtml(res.response.title)}</strong><p>${utils.escapeHtml(res.response.summary)}</p>${res.explanation?.explanation ? `<hr><p>${utils.escapeHtml(res.explanation.explanation)}</p>` : ''}${res.queuedAnalysis ? `<div class="text-sm text-warning">External explanation queued: ${utils.escapeHtml(res.queuedAnalysis.status)}. The deterministic answer is already available.</div>` : ''}<div class="text-sm">Verified records/calculations are authoritative. No operation was executed.</div></div>`; } catch (err) { out.innerHTML = `<div class="alert alert-danger">${utils.escapeHtml(err.message)}</div>`; } }
+    async askStock() { const query = document.getElementById('ai-query').value.trim(); if (!query) return; const out = document.getElementById('ai-response'); out.innerHTML = ui.loader(); try { const res = await aiApi.stockQuery(query); out.innerHTML = `<pre>${utils.escapeHtml(JSON.stringify(res.result, null, 2))}</pre>`; } catch (err) { out.innerHTML = `<p class="text-danger">${utils.escapeHtml(err.message)}</p>`; } }
+    async acknowledge(id) { try { await aiApi.acknowledgeInsight(id); await this.loadOverview(); } catch (err) { ui.showToast('error', 'Could not acknowledge', err.message); } }
+    async loadGovernance(employer) {
+        const out = document.getElementById('ai-gm-governance');
+        try {
+            const [approvalRes, activityRes] = await Promise.all([aiApi.generalManagerApprovals(), aiApi.generalManagerActivity()]);
+            const approvals = approvalRes.approvals || [];
+            const pending = approvals.filter(item => item.status === 'pending');
+            const decided = approvals.filter(item => item.status !== 'pending').slice(0, 10);
+            const approvalCard = item => `<div class="border p-2 mb-2"><strong>${utils.escapeHtml(item.operation)}</strong><p class="text-sm">${utils.escapeHtml(item.reason)}</p><span class="text-sm text-secondary">Module: ${utils.escapeHtml(item.module)} · Branch: ${utils.escapeHtml(item.branch?.name || item.branch || 'Company-wide')} · Created: ${new Date(item.createdAt).toLocaleString()}</span>${employer && item.status === 'pending' ? `<div class="mt-2"><button class="btn btn-primary" onclick="pageAI.decide('${item._id}','approved')">Approve</button> <button class="btn btn-secondary" onclick="pageAI.decide('${item._id}','rejected')">Reject</button></div>` : ''}</div>`;
+            out.innerHTML = `<h4>Pending approvals (${pending.length})</h4>${pending.length ? pending.map(approvalCard).join('') : '<p class="text-secondary">No pending AI approvals.</p>'}<div class="alert alert-info text-sm">An approval records the employer’s decision. It does not execute the requested ERP operation; use that module’s normal authorised workflow to carry it out.</div><h4 class="mt-3">Recent decisions</h4>${decided.length ? decided.map(item => `<div class="border p-2 mb-2"><strong>${utils.escapeHtml(item.operation)}</strong><span class="ml-2 badge">${utils.escapeHtml(item.status)}</span><p class="text-sm">${utils.escapeHtml(item.decisionReason || item.reason || '')}</p><span class="text-sm text-secondary">${utils.escapeHtml(item.module)} · ${new Date(item.decidedAt || item.createdAt).toLocaleString()}</span></div>`).join('') : '<p class="text-secondary">No decisions recorded yet.</p>'}<h4 class="mt-3">Recent activity</h4><div class="text-sm">${(activityRes.activity || []).slice(0, 8).map(item => `<div>${utils.escapeHtml(item.action)} · ${utils.escapeHtml(item.status)} · ${new Date(item.createdAt).toLocaleString()}</div>`).join('') || 'No activity recorded.'}</div>`;
+        } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; }
+    }
+    async decide(id, status) { try { await aiApi.decideGeneralManagerApproval(id, { status }); await this.loadGovernance(true); } catch (err) { ui.showToast('error', 'Approval update failed', err.message); } }
+    async loadConfig() { const out = document.getElementById('ai-gm-config'); try { const res = await aiApi.generalManagerConfig(); const c = res.config; const automationLicensed = this.services?.has('automation_alerts'); let memory = []; if (this.services?.has('business_context_memory') && c.memoryEnabled) memory = (await aiApi.generalManagerMemory()).memory || []; out.innerHTML = `<label class="flex items-center gap-2 mb-2"><input id="ai-enabled" type="checkbox" ${c.enabled ? 'checked' : ''}> Enable AI General Manager</label><label class="flex items-center gap-2 mb-2"><input id="ai-manager-access" type="checkbox" ${c.managerAccess ? 'checked' : ''}> Allow managers read-only access</label><label class="flex items-center gap-2 mb-2"><input id="ai-automation" type="checkbox" ${c.automation ? 'checked' : ''} ${automationLicensed ? '' : 'disabled'}> Enable scheduled analysis</label>${automationLicensed ? '' : '<p class="text-sm text-secondary">Scheduled monitoring is not included in this plan.</p>'}<label class="block mb-2">Revenue anomaly threshold (%)<input id="ai-anomaly-percent" type="number" min="1" max="1000" value="${c.thresholds?.anomalyPercent ?? 30}"></label><label class="block mb-2">Escalate unacknowledged high priority branch alerts after (hours)<input id="ai-alert-escalation-hours" type="number" min="1" max="720" value="${c.alertEscalationHours ?? 24}" ${automationLicensed ? '' : 'disabled'}></label><button class="btn btn-primary" onclick="pageAI.saveConfig()">Save controls</button><span class="text-sm text-secondary ml-2">External provider configured: ${res.config.providerConfigured ? 'yes' : 'no'}; deterministic analysis remains available.</span>${this.services?.has('business_context_memory') ? `<hr><h4 class="mt-3">Business context memory</h4><p class="text-sm text-secondary">These company-specific notes inform management summaries. Treat them as guidance, not verified business records.</p><div class="grid grid-cols-1 md:grid-cols-3 gap-2"><input id="ai-memory-key" maxlength="120" placeholder="Memory title"><select id="ai-memory-category"><option value="objective">Objective</option><option value="rule">Business rule</option><option value="preference">Preference</option><option value="context">Context</option><option value="decision">Decision</option></select><input id="ai-memory-value" maxlength="2000" placeholder="Context or instruction"></div><button class="btn btn-secondary mt-2" onclick="pageAI.saveMemory()">Save memory</button><div class="mt-3">${memory.map(m => `<div class="border p-2 mb-2"><strong>${utils.escapeHtml(m.key)}</strong> <span class="text-sm text-secondary">${utils.escapeHtml(m.category)}</span><p>${utils.escapeHtml(m.value)}</p><button class="btn btn-sm btn-secondary" onclick="pageAI.editMemory('${m._id}','${utils.escapeHtml(m.key)}','${utils.escapeHtml(m.category)}','${utils.escapeHtml(m.value)}')">Edit</button> <button class="btn btn-sm btn-danger" onclick="pageAI.deleteMemory('${m._id}')">Delete</button></div>`).join('') || '<p class="text-secondary">No saved company context.</p>'}</div>` : ''}`; } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; } }
+    async saveMemory() { try { await aiApi.saveGeneralManagerMemory({ key: document.getElementById('ai-memory-key').value, category: document.getElementById('ai-memory-category').value, value: document.getElementById('ai-memory-value').value }); await this.loadConfig(); } catch (err) { ui.showToast('error', 'Memory save failed', err.message); } }
+    async editMemory(id, key, category, value) { const nextValue = window.prompt(`Edit ${key}`, value); if (nextValue === null) return; try { await aiApi.saveGeneralManagerMemory({ key, category, value: nextValue }); await this.loadConfig(); } catch (err) { ui.showToast('error', 'Memory update failed', err.message); } }
+    async deleteMemory(id) { if (!window.confirm('Delete this company AI memory?')) return; try { await aiApi.deleteGeneralManagerMemory(id); await this.loadConfig(); } catch (err) { ui.showToast('error', 'Memory delete failed', err.message); } }
+    async saveConfig() { try { const enabled = document.getElementById('ai-enabled').checked; await aiApi.updateGeneralManagerConfig({ enabled, managerAccess: document.getElementById('ai-manager-access').checked, automation: document.getElementById('ai-automation').checked, alertEscalationHours: Number(document.getElementById('ai-alert-escalation-hours').value), thresholds: { anomalyPercent: Number(document.getElementById('ai-anomaly-percent').value) }, reportSchedules: { daily: !!document.getElementById('ai-report-daily')?.checked, weekly: !!document.getElementById('ai-report-weekly')?.checked, monthly: !!document.getElementById('ai-report-monthly')?.checked }, reportScheduleHourUtc: Number(document.getElementById('ai-report-hour')?.value), weeklyReportDayUtc: Number(document.getElementById('ai-report-weekday')?.value), monthlyReportDayUtc: Number(document.getElementById('ai-report-monthday')?.value), reportDelivery: { inApp: true, email: !!document.getElementById('ai-report-email')?.checked, whatsapp: !!document.getElementById('ai-report-whatsapp')?.checked } }); ui.showToast('success', 'Saved', 'AI controls updated'); if (enabled) router.navigate('ai'); } catch (err) { ui.showToast('error', 'Save failed', err.message); } }
+    async loadExtendedIntelligence() { const out = document.getElementById('ai-gm-extended'); if (!out) return; try { const [sales, financial, inventory] = await Promise.all([aiApi.generalManagerSales(), aiApi.generalManagerFinancial(), aiApi.generalManagerInventory()]); const s = sales.report; const f = financial.report; const i = inventory.report; out.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div><h4>Sales</h4><p>${s.byProduct.length} products with confirmed sales and ${s.byCashier.length} cashier performance records.</p></div><div><h4>Finance</h4><p>${f.expenses.length} approved expense categories and ${f.purchases.length} confirmed supplier purchase groups.</p></div><div><h4>Inventory</h4><p>${i.lowStock.length} low-stock, ${i.outOfStock.length} out-of-stock, ${i.fastMoving.length} fast-moving and ${i.slowMoving.length} slow-moving signals.</p></div></div>`; } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; } }
+    async loadDomains() {
+        const out = document.getElementById('ai-gm-domains');
+        const has = service => this.services?.has(service);
+        try {
+            const [workforce, workload, payroll, customers, suppliers] = await Promise.all([
+                has('workforce_intelligence') ? aiApi.generalManagerWorkforce() : Promise.resolve(null),
+                has('workforce_intelligence') ? aiApi.generalManagerWorkload() : Promise.resolve(null),
+                has('workforce_intelligence') ? aiApi.generalManagerPayrollWorkforce() : Promise.resolve(null),
+                has('customer_intelligence') ? aiApi.generalManagerCustomers() : Promise.resolve(null),
+                has('purchasing_supplier_intelligence') ? aiApi.generalManagerSuppliers() : Promise.resolve(null)
+            ]);
+            const panels = [];
+            if (customers) {
+                const r = customers.report;
+                panels.push(`<div><h4>Customer purchase patterns</h4>${r.topCustomers.slice(0, 5).map(row => `<div class="text-sm">${utils.escapeHtml(String(row._id))} · ${row.orders} confirmed orders · ${this.moneyOrNumber(row.spent)}</div>`).join('') || '<p>No linked customer receipts in this period.</p>'}</div>`);
+            }
+            if (workload) { const r = workload.report; panels.push(`<div><h4>Workload and staffing</h4><p>${r.totals.overCapacity} over-capacity, ${r.totals.underAllocated} under-allocated and ${r.totals.missingSchedules} missing-schedule signal(s).</p><p class="text-sm text-secondary">Task estimates and schedules are capacity signals, not productivity verdicts.</p></div>`); }
+            if (payroll) { const r = payroll.report; panels.push(`<div><h4>Payroll controls</h4><p>${r.totals.salaryRecords} salary record(s) · ${r.totals.pendingBonusApprovals} pending bonus approval(s) · ${r.totals.unpaidPeriods} unpaid period signal(s).</p><p class="text-sm text-secondary">Payroll recommendations never change salary records.</p></div>`); }
+            if (suppliers) {
+                const r = suppliers.report;
+                panels.push(`<div><h4>Supplier price changes</h4>${(r.confirmedItemPriceChanges || []).slice(0, 5).map(row => `<div class="text-sm">${utils.escapeHtml(row.supplier)} · ${utils.escapeHtml(row.itemCode)} (${utils.escapeHtml(row.itemName)}): ${this.moneyOrNumber(row.firstUnitCost)} → ${this.moneyOrNumber(row.latestUnitCost)} · ${row.changePercent === null ? 'percentage unavailable' : `${Number(row.changePercent).toFixed(1)}%`}</div>`).join('') || '<p>No item has repeated confirmed supplier price records in this period.</p>'}<p class="text-sm text-secondary">Changes are comparisons of recorded unit costs, not an assessment of supplier reliability.</p></div>`);
+            }
+            if (workforce?.report?.salaryRecommendations) {
+                const advice = workforce.report.salaryRecommendations;
+                panels.push(`<div class="md:col-span-3"><h4>Attendance and payroll policy review</h4><p>${advice.recommendations.length} employee deduction recommendation(s) for ${utils.escapeHtml(advice.period.start.slice(0, 7))}.</p>${advice.recommendations.slice(0, 10).map(row => `<div class="text-sm">${utils.escapeHtml(row.employeeName)} · absence ${this.moneyOrNumber(row.recommendedAbsenceDeduction)} · late ${this.moneyOrNumber(row.recommendedLateDeduction)} · suggested total ${this.moneyOrNumber(row.recommendedTotal)} (${row.recordedAbsenceDays} recorded absence day(s), ${row.recordedLateMinutes} recorded late minute(s))</div>`).join('') || '<p>No configured absence or late deductions are indicated by the recorded data.</p>'}<p class="text-sm text-secondary">${utils.escapeHtml(advice.note)}</p></div>`);
+            }
+            if (workforce) { const r = workforce.report; panels.push(`<div><h4>Workforce</h4><p>${r.employees} employees · ${r.repeatedLateness} repeated-lateness signal(s) · ${r.missingRecords} missing record estimate(s).</p></div>`); }
+            if (customers) { const r = customers.report; panels.push(`<div><h4>Customers</h4><p>${r.totalCustomers} customers · ${r.activeCustomers} active in period · ${r.inactiveCustomers} inactive.</p></div>`); }
+            if (suppliers) { const r = suppliers.report; panels.push(`<div><h4>Suppliers</h4><p>${r.suppliers.length} suppliers with purchase records · ${r.suppliers.reduce((n, x) => n + x.pending, 0)} pending purchase record(s).</p></div>`); }
+            out.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3">${panels.join('')}</div><p class="text-sm text-secondary mt-2">Operational signals require authorised human review.</p>`;
+        } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; }
+    }
+
+    async loadExtendedIntelligence() {
+        const out = document.getElementById('ai-gm-extended');
+        if (!out) return;
+        const has = service => this.services?.has(service);
+        try {
+            const [sales, target, financial, inventory, distribution, aging] = await Promise.all([
+                has('sales_intelligence') ? aiApi.generalManagerSales() : Promise.resolve(null),
+                has('sales_intelligence') ? aiApi.generalManagerSalesTarget() : Promise.resolve(null),
+                has('financial_intelligence') ? aiApi.generalManagerFinancial() : Promise.resolve(null),
+                has('inventory_intelligence') ? aiApi.generalManagerInventory() : Promise.resolve(null),
+                has('inventory_intelligence') ? aiApi.generalManagerStockDistribution() : Promise.resolve(null),
+                has('financial_intelligence') ? aiApi.generalManagerSubledgerAging() : Promise.resolve(null)
+            ]);
+            const panels = [];
+            if (sales) {
+                const r = sales.report;
+                panels.push(`<div><h4>Branch and daily sales detail</h4>${r.byBranch.slice(0, 8).map(row => `<div class="text-sm">Branch ${utils.escapeHtml(String(row._id))}: ${row.receipts} receipts · revenue ${this.moneyOrNumber(row.revenue)} · gross profit ${this.moneyOrNumber(row.grossProfit)}</div>`).join('') || '<p>No branch sales recorded.</p>'}<div class="mt-2">${r.dailySales.slice(-7).map(row => `<div class="text-sm">${utils.escapeHtml(row._id)}: ${row.receipts} receipts · ${this.moneyOrNumber(row.revenue)}</div>`).join('')}</div></div>`);
+            }
+            if (inventory) {
+                const r = inventory.report;
+                panels.push(`<div><h4>Items requiring stock review</h4>${r.outOfStock.slice(0, 8).map(item => `<div class="text-sm"><strong>${utils.escapeHtml(item.name)}</strong> (${utils.escapeHtml(item.itemCode)}): ${item.quantity} ${utils.escapeHtml(item.unit)} · out of stock</div>`).join('')}${r.lowStock.slice(0, 8).map(item => `<div class="text-sm"><strong>${utils.escapeHtml(item.name)}</strong> (${utils.escapeHtml(item.itemCode)}): ${item.quantity}/${item.reorderPoint} ${utils.escapeHtml(item.unit)} · low stock</div>`).join('') || (r.outOfStock.length ? '' : '<p>No low/out-of-stock items in scope.</p>')}<p class="text-sm text-secondary">${utils.escapeHtml(r.note)}</p></div>`);
+            }
+            if (sales) panels.push(`<div><h4>Sales</h4><p>${sales.report.byProduct.length} products with confirmed sales and ${sales.report.byCashier.length} cashier records.</p></div>`);
+            if (sales) { const r = sales.report; panels.push(`<div><h4>Best-selling products</h4>${r.byProduct.slice(0, 8).map(row => `<div class="text-sm">${utils.escapeHtml(row.name)} · ${row.units} units · ${this.moneyOrNumber(row.revenue)}</div>`).join('') || '<p>No confirmed sales in this period.</p>'}</div>`); }
+            if (financial) { const r = financial.report; const cash = r.cashMovement; const flowLabels = { income: 'Other approved income', credit_sale: 'Credit sales', credit_payment: 'Credit payments', loan_received: 'Loans received', loan_repayment: 'Loan repayments', loan_issued: 'Loans issued', loan_recovered: 'Loans recovered', expense: 'Approved expenses' }; panels.push(`<div><h4>Financial breakdown</h4><p>Revenue ${this.moneyOrNumber(r.sales.revenue)} · gross profit ${this.moneyOrNumber(r.sales.grossProfit)} · approved expenses ${this.moneyOrNumber(r.operatingExpenses)} · operating result ${this.moneyOrNumber(r.operatingResultBeforeOtherIncomeAndExpenses)}.</p><h5>Cash movement in period</h5>${cash?.available ? `<p>In ${this.moneyOrNumber(cash.cashIn)} · out ${this.moneyOrNumber(cash.cashOut)} · net movement ${this.moneyOrNumber(cash.netMovement)} across ${cash.journalEntries} posted journal entries.</p><p class="text-sm">Accounts: ${cash.accounts.map(account => `${utils.escapeHtml(account.code)} ${utils.escapeHtml(account.name)}`).join(', ')}</p>` : `<p>${utils.escapeHtml(cash?.reason || 'Cash movement is unavailable.')}</p>`}<h5>Approved accounting movements (kept separate from profit)</h5>${Object.entries(r.recordedAccountingFlows || {}).map(([type, row]) => `<div class="text-sm">${flowLabels[type] || utils.escapeHtml(type)}: ${this.moneyOrNumber(row.amount)} (${row.entries} entries)</div>`).join('') || '<p>No approved accounting movements in this period.</p>'}<h5>Expense and purchase breakdown</h5>${r.expenses.slice(0, 5).map(row => `<div class="text-sm">Expense ${utils.escapeHtml(row._id || 'Uncategorised')}: ${this.moneyOrNumber(row.total)} (${row.count} approved record(s))</div>`).join('')}${r.purchases.slice(0, 5).map(row => `<div class="text-sm">Confirmed purchases ${utils.escapeHtml(row._id || 'Supplier not recorded')}: ${this.moneyOrNumber(row.total)} (${row.count} purchase(s))</div>`).join('')}<p class="text-sm text-secondary">${utils.escapeHtml(r.note)}</p></div>`); }
+            if (sales) { const rows = sales.report.byCashier || []; panels.push(`<div><h4>Cashier sales and inspected receipt outcomes</h4><p class="text-sm text-secondary">Fault counts include only receipts an authorised reviewer confirmed faulty. They are operational records for review, not evidence of intent.</p>${rows.slice(0, 10).map(row => `<div class="text-sm">${utils.escapeHtml(row.name || String(row._id || 'Unknown cashier'))}: ${row.receipts} confirmed receipts Â· ${this.moneyOrNumber(row.revenue)} revenue Â· ${row.confirmedFaultyReceipts || 0} confirmed faulty investigation(s)</div>`).join('') || '<p>No confirmed cashier sales in this period.</p>'}</div>`); }
+            if (financial) panels.push(`<div><h4>Finance</h4><p>${financial.report.expenses.length} approved expense categories and ${financial.report.purchases.length} confirmed supplier purchase groups.</p></div>`);
+            if (inventory) panels.push(`<div><h4>Inventory</h4><p>${inventory.report.lowStock.length} low-stock, ${inventory.report.outOfStock.length} out-of-stock, ${inventory.report.fastMoving.length} fast-moving and ${inventory.report.slowMoving.length} slow-moving signals.</p></div>`);
+            if (distribution) panels.push(`<div><h4>Branch stock distribution</h4><p>${distribution.report.recommendations.length} possible balancing transfer(s) identified.</p>${distribution.report.recommendations.slice(0, 5).map(row => `<div class="text-sm">${utils.escapeHtml(row.itemName || row.itemCode)}: ${row.suggestedQuantity} from ${utils.escapeHtml(String(row.fromBranch))} to ${utils.escapeHtml(String(row.toBranch))}</div>`).join('') || '<p>No demand-based transfer suggestion.</p>'}<p class="text-sm text-secondary">Suggestions require physical verification and manager approval.</p></div>`);
+            if (aging) panels.push(`<div><h4>Subledger aging</h4><p>Customer receivables ${this.moneyOrNumber(aging.report.customerReceivables.total)} · supplier payables ${this.moneyOrNumber(aging.report.supplierPayables.total)}.</p><p class="text-sm">Customer over 90 days: ${this.moneyOrNumber(aging.report.customerReceivables.buckets.over90)} · supplier over 90 days: ${this.moneyOrNumber(aging.report.supplierPayables.buckets.over90)}</p><p class="text-sm text-secondary">${utils.escapeHtml(aging.report.note)}</p></div>`);
+            if (target) { const r = target.report; panels.push(`<div><h4>Sales target</h4><p>${r.target ? `Revenue target ${this.moneyOrNumber(r.target.revenue)} · actual ${this.moneyOrNumber(r.actual.revenue)} · variance ${this.moneyOrNumber(r.variance.revenue)}` : 'No target configured for the current month.'}</p>${this.isEmployer ? `<div class="grid grid-cols-1 md:grid-cols-4 gap-2 mt-2"><input id="ai-target-period" type="month" value="${r.period}"><input id="ai-target-revenue" type="number" min="0" placeholder="Revenue target" value="${r.target?.revenue ?? ''}"><input id="ai-target-receipts" type="number" min="0" placeholder="Receipt target" value="${r.target?.receipts ?? ''}"><button class="btn btn-secondary" onclick="pageAI.saveSalesTarget()">Save target</button></div>` : ''}</div>`); }
+            out.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-3 gap-3">${panels.join('')}</div>`;
+        } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; }
+    }
+
+    async saveSalesTarget() { try { await aiApi.updateGeneralManagerSalesTarget({ period: document.getElementById('ai-target-period').value, revenue: Number(document.getElementById('ai-target-revenue').value) || 0, receipts: Number(document.getElementById('ai-target-receipts').value) || 0 }); ui.showToast('success', 'Sales target saved', 'The General Manager will compare confirmed sales with this target.'); await this.loadExtendedIntelligence(); } catch (err) { ui.showToast('error', 'Target could not be saved', err.message); } }
+    async loadInvestigations() {
+        const out = document.getElementById('ai-gm-receipts');
+        try {
+            await aiApi.scanReceiptInvestigations(30);
+            const res = await aiApi.receiptInvestigations();
+            const rows = res.investigations || [];
+            out.innerHTML = `<p>Potential issues are review signals only. An authorised manager or employer must inspect and confirm a receipt. Confirming an investigation does not edit the receipt.</p>${rows.slice(0, 25).map(item => `<div class="border p-3 mb-2"><div class="flex justify-between gap-2"><strong>${utils.escapeHtml(item.receiptNumber)}</strong><span class="badge">${utils.escapeHtml(item.faultStatus)}</span></div><div>${utils.escapeHtml(item.reportedIssue)}</div><div class="text-sm">${utils.escapeHtml(item.reason)}</div><div class="text-sm text-secondary">${utils.escapeHtml(item.employeeName || 'Employee unavailable')} · ${new Date(item.transactionDate).toLocaleString()} · branch ${utils.escapeHtml(String(item.branch || 'unknown'))}</div>${item.inspectionNotes ? `<p>Inspection: ${utils.escapeHtml(item.inspectionNotes)}</p>` : ''}${item.resolution ? `<p>Resolution: ${utils.escapeHtml(item.resolution)}</p>` : ''}${item.inspectionStatus !== 'inspected' ? `<label class="block mt-2">Inspection notes<textarea id="ai-investigation-notes-${item._id}" maxlength="2000"></textarea></label><label class="block">Resolution<textarea id="ai-investigation-resolution-${item._id}" maxlength="2000"></textarea></label><div class="mt-2"><button class="btn btn-secondary" onclick="pageAI.inspectReceipt('${item._id}','confirmed_correct')">Confirm correct</button> <button class="btn btn-danger" onclick="pageAI.inspectReceipt('${item._id}','confirmed_faulty')">Confirm faulty</button></div>` : `<div class="text-sm">Inspected by ${utils.escapeHtml(item.confirmedByName || 'authorised reviewer')} · ${item.resolvedAt ? new Date(item.resolvedAt).toLocaleString() : ''}</div>`}</div>`).join('') || '<p class="text-secondary">No receipt investigations found in the selected period.</p>'}`;
+        } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; }
+    }
+    async inspectReceipt(id, faultStatus) {
+        const inspectionNotes = document.getElementById(`ai-investigation-notes-${id}`)?.value || '';
+        const resolution = document.getElementById(`ai-investigation-resolution-${id}`)?.value || '';
+        if (!inspectionNotes.trim()) { ui.showToast('error', 'Inspection notes required', 'Record what was checked before confirming this investigation.'); return; }
+        try {
+            await aiApi.inspectReceiptInvestigation(id, { faultStatus, inspectionNotes, resolution });
+            ui.showToast('success', 'Investigation recorded', 'The receipt itself was not changed.');
+            await this.loadInvestigations();
+        } catch (err) { ui.showToast('error', 'Inspection could not be saved', err.message); }
+    }
+    async loadCalendarComparison() {
+        const out = document.getElementById('ai-gm-comparison');
+        if (!out) return;
+        const period = document.getElementById('ai-gm-comparison-period')?.value || 'day';
+        out.innerHTML = ui.loader();
+        try {
+            const { comparison: report } = await aiApi.generalManagerComparison(period);
+            const metrics = [
+                ['Revenue', 'revenue', 'revenuePercent'], ['Gross profit', 'grossProfit', 'grossProfitPercent'],
+                ['Confirmed receipts', 'receipts', 'receiptsPercent'], ['Approved expenses', 'expenses', 'expensePercent'],
+                ['Confirmed purchase spend', 'purchaseSpend', 'purchaseSpendPercent']
+            ].filter(([, key]) => report.current[key] !== undefined && report.previous[key] !== undefined);
+            out.innerHTML = `<p class="text-sm text-secondary">${utils.escapeHtml(report.timeZone)} · ${new Date(report.currentRange.start).toLocaleString()} to ${new Date(report.currentRange.end).toLocaleString()} compared with ${new Date(report.previousRange.start).toLocaleString()} to ${new Date(report.previousRange.end).toLocaleString()}.</p><div class="table-responsive"><table class="table"><thead><tr><th>Metric</th><th>Current</th><th>Previous</th><th>Change</th></tr></thead><tbody>${metrics.map(([label, key, changeKey]) => `<tr><td>${label}</td><td>${this.moneyOrNumber(report.current[key])}</td><td>${this.moneyOrNumber(report.previous[key])}</td><td>${report.comparison[changeKey] === null || report.comparison[changeKey] === undefined ? 'No prior baseline' : `${report.comparison[changeKey]}%`}</td></tr>`).join('') || '<tr><td colspan="4">No comparison metrics are included in the selected AI services.</td></tr>'}</tbody></table></div><p class="text-sm text-secondary">Inventory quantities are current values and are not presented as historical period comparisons.</p>`;
+        } catch (err) { out.innerHTML = `<div class="alert alert-warning">${utils.escapeHtml(err.message)}</div>`; }
+    }
+    moneyOrNumber(value) { return typeof value === 'number' ? value.toLocaleString() : String(value ?? 0); }
+}
 const pageAI = new AIPage();

@@ -16,8 +16,13 @@
         "seed": "node  scripts/seed.js",
         "backup": "node scripts/backup.js",
         "backup:db": "node scripts/backup.js",
+        "verify:backup": "node scripts/verify-backup.js",
+        "ai:load-smoke": "node scripts/ai-load-smoke.js",
+        "management:load-smoke": "node scripts/ai-load-smoke.js",
         "restore:db": "node scripts/restore.js",
         "provision:platform-admin": "node scripts/provision-platform-admin.js",
+        "reset:platform-admin": "node scripts/reset-platform-admin.js",
+        "migrate:platform-admin-role": "node scripts/migrate-platform-admin-role.js",
         "seed:platform-plans": "node scripts/seed-platform-plans.js"
     },
     "dependencies": {

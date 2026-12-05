@@ -15,18 +15,19 @@ class Router {
 
     async handle() {
         const pageName = window.location.hash.replace('#', '') || 'dashboard';
+        this.currentPage = pageName;
         const page = this.routes[pageName];
         const title = document.getElementById('page-title');
         const navItem = [...document.querySelectorAll('.nav-link')].find(link => link.dataset.page === pageName);
         const fallbackTitles = {
-            dashboard: 'Dashboard', 'end-of-day': 'End of Day Report', 'branch-detail': 'Branches & Warehouses', stores: 'Stores',
-            'employees-by-branch': 'Employees by Branch', 'browse-inventory': 'Browse Items', 'stock-ops': 'Stock Operations',
+            dashboard: 'Dashboard', 'end-of-day': 'End of Day Report', stores: 'Stores',
+            'browse-inventory': 'Browse Items', 'stock-ops': 'Stock Operations',
             'manager-approvals': 'Manager Approvals', 'shop-buyer': 'Purchases', 'inventory-mode': 'Inventory Mode', 'archive': 'Historical Archive', 'subscription': 'Subscription',
-            'low-stock': 'Low Stock'
+            'low-stock': 'Low Stock', 'branch-detail': 'Branches & Warehouses', 'employees-by-branch': 'Employees by Branch'
         };
         const pageTitle = navItem?.textContent.trim() || fallbackTitles[pageName] || pageName.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
         if (title) title.textContent = pageTitle;
-        document.title = `${pageTitle} · StockGuardPro`;
+        document.title = `${pageTitle} · ${window.STOCKGUARD_BRAND?.name || 'StockGuardPro'}`;
         if (!page) return this.render404(pageName);
         if (typeof access !== 'undefined' && !access.canAccess(pageName)) {
             ui.showToast('warning', 'Access Denied', 'No permission');
@@ -39,6 +40,7 @@ class Router {
 
         try {
             await page.render(container, this.pendingParams);
+            window.i18n?.translateVisibleText();
             this.pendingParams = {};
             document.querySelectorAll('.nav-link').forEach(l => l.classList.toggle('active', l.dataset.page === pageName));
             if (window.matchMedia('(max-width: 1024px)').matches) ui.closeMobileSidebar();

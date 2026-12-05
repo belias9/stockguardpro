@@ -119,7 +119,7 @@ class InventoryModePage {
         const a = this.audits[index];
         ui.confirm('Complete Audit', `Apply actual counts for ${a.auditId}? This will update inventory.`, async () => {
             try {
-                await inventoryModeApi.complete(a._id);
+                await inventoryModeApi.complete(a._id || a.id);
                 ui.showToast('success', 'Completed', 'Audit closed, stock updated');
                 this.load();
             } catch (err) { ui.showToast('error', 'Error', err.message); }

@@ -5,6 +5,7 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const Branch = require('../models/Branch');
 const logger = require('../utils/logger');
 
 let io = null;
@@ -66,10 +67,11 @@ function initSocket(httpServer) {
 
         // Auto-join company room
         socket.join(`company:${userCompany}`);
+        socket.join(`user:${userId}`);
 
         // Join branch room (if employee with branch)
         if (userBranch) {
-            socket.join(`branch:${userBranch}`);
+        socket.join(`company:${userCompany}:branch:${userBranch}`);
         }
 
         // ============================================================
@@ -86,9 +88,13 @@ function initSocket(httpServer) {
             // Employer can join any branch in own company
             // Employee can only join own branch
             if (userRole === 'employer') {
-                socket.join(`branch:${branchId}`);
+                Branch.exists({ _id: branchId, company: userCompany, isActive: true })
+                    .then(branch => {
+                        if (branch) socket.join(`company:${userCompany}:branch:${branchId}`);
+                    })
+                    .catch(err => logger.warn('[Socket] Branch room authorization failed', { error: err.message }));
             } else if (branchId === userBranch) {
-                socket.join(`branch:${branchId}`);
+                socket.join(`company:${userCompany}:branch:${branchId}`);
             }
         });
 
@@ -117,7 +123,7 @@ function emitToCompany(companyId, event, data) {
  */
 function emitToBranch(companyId, branchId, event, data) {
     if (!io) return;
-    io.to(`branch:${branchId}`).emit(event, data);
+    io.to(`company:${companyId}:branch:${branchId}`).emit(event, data);
 }
 
 /**

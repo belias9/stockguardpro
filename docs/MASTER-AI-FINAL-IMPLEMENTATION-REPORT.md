@@ -1,0 +1,68 @@
+# StockGuardPro Master AI General Manager
+
+## Verification date
+
+2026-12-04
+
+## Completed in this implementation pass
+
+- Attendance recommendations now reconcile approved leave requests against recorded absences and separately expose early-departure minutes. Recommendations remain advisory and never modify payroll.
+- Forecast responses now include a bounded trend-adjusted projection, trend direction, trend amount, method, confidence, and a human-readable confidence reason. They continue to state limitations and do not claim seasonality or certainty.
+- AI analysis queues now deduplicate equivalent pending requests, claim work atomically, recover stale processing locks, delay retries with bounded backoff, and expose queue status through the health endpoint.
+- AI automation now supports daily, weekly, and monthly scheduled management-report activity records through the existing cron scheduler. Duplicate report generation is suppressed by company and reporting period.
+- Business intelligence now exposes gross-margin calculations, margin comparisons, discount-rate signals, refund totals, lapsed-customer counts and approved-leave-aware workforce recommendations.
+- Employer AI controls now expose scheduled-report switches in the General Manager dashboard.
+- Local synchronization now uses atomic queue claims, stale-lock recovery, exponential retry timing, conflict reasons and indexed retry selection to prevent duplicate concurrent pushes.
+- Inventory and purchasing records now support expiry dates, safety stock, supplier lead time, expected delivery dates and delivery status; the AI reports expiry and inbound-risk signals without changing stock.
+- Receipt investigation records now retain a structured inspection history, and forecasts report holdout evaluation plus descriptive weekday seasonality when enough observations exist.
+- Existing dashboard screens, reports, CSV/PDF exports, configuration, approvals, memory, monitoring and deterministic provider fallback were preserved and validated rather than duplicated.
+- Financial intelligence now includes recorded bank-reconciliation summaries, movement-based customer/financing liability estimates, net-profit and margin estimates, and cash-flow components with explicit accounting limitations.
+- Customer intelligence now includes first-purchase cohorts, repeat-customer counts, lifetime-value estimates, churn windows and deterministic segments; sales intelligence flags duplicate payment transaction IDs for review.
+- Sync conflicts can be resolved by an employer/manager as accept-local, keep-server or dismiss while retaining the original payload and audit metadata. The local sync badge opens the review workflow.
+- Health snapshots are retained every five minutes and exposed through `/api/health/history`; scheduled report activities record requested in-app/email/WhatsApp delivery channels and whether provider configuration is still pending.
+- Report endpoints support `template=executive`, `template=operations`, and `template=financial` while preserving the default executive report.
+- New read-only intelligence endpoints expose payroll/workforce component analysis, demand-based branch stock-transfer recommendations, and recurring receipt-investigation analytics. These endpoints never execute payroll, transfers or receipt changes.
+- Forecast output now includes a recorded-revenue minus approved-expense/purchase cash-flow run-rate estimate; credit timing, taxes, payroll, debt and opening balances remain explicitly excluded.
+- Workforce scheduling and task models now support tenant/branch-scoped employee schedules, assigned tasks, due dates, estimated/actual hours and controlled status updates. AI workload analysis reports capacity, utilization and staffing signals without treating them as performance verdicts.
+- Payroll settings now support explicitly configured generic tax, employee pension, insurance and overtime rates; statutory deductions remain disabled by default and are labelled as configurable estimates rather than legal/jurisdictional rules.
+- Sales targets now have tenant/branch-period records, employer-controlled configuration and actual-versus-target comparison reporting.
+
+## Current implementation classification
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| AI architecture and tenant scoping | Fully implemented and tested | Uses existing authenticated AI routes, company scope, branch scope and plan entitlements. |
+| Attendance and salary recommendations | Implemented but advisory | Approved leave reconciliation and early-departure signals are included; employer approval remains mandatory. |
+| Payroll/workforce component analysis | Implemented but advisory | Existing salary components plus configurable generic tax/pension/insurance/overtime rules are supported; jurisdiction-specific contracts and legal validation still require configuration. |
+| Branch stock distribution | Implemented but advisory | Branch demand and stock are compared to produce suggested transfers; transfer approval and physical verification remain mandatory. |
+| Workforce schedules and workload | Implemented but advisory | Employer/manager schedule/task endpoints and workload-capacity analysis exist; productivity and staffing decisions remain management decisions. |
+| Receipt investigation analytics | Implemented | Recurring issue and inspection-history counts are available; investigation signals do not establish fault or intent. |
+| Sales targets | Implemented but configuration-dependent | Employers can set monthly revenue, receipt and gross-profit targets; the AI compares them only with finalized, payment-confirmed receipts. |
+| Forecasting | Implemented with limitations | Trend-adjusted forecasts include holdout evaluation metadata, descriptive weekday factors and a limited cash-flow run-rate; this is not a validated production ML/time-series model. |
+| AI dashboard | Implemented | Overview, comparisons, domains, forecasts, investigations, reports, approvals, activity, configuration and memory are present. |
+| Offline/provider queue | Implemented and tested | Idempotency, atomic claiming, stale-lock recovery and retry backoff are present; real multi-device sync still requires deployment testing. |
+| Scheduled monitoring/reports | Implemented | Existing cron runs monitoring and now creates idempotent scheduled report activity records when enabled and licensed. |
+| Reports and exports | Implemented | Executive, operations and financial report templates plus CSV/PDF endpoints are available; external delivery is configuration-dependent. |
+| AI settings and permissions | Implemented | Employer-controlled enablement, manager access, automation, thresholds, memory and report schedule settings are tenant-scoped. |
+| Automated tests | Implemented for backend | Full current suite passed: 31 suites and 118 tests. Browser, device and production-like acceptance testing remain manual. |
+| Performance and health | Implemented internally, deployment validation pending | Query indexes, bounded queries, queue health, historical health snapshots and error handling exist; production load testing and external monitoring remain. |
+| External integrations | Awaiting configuration | OpenAI, WhatsApp, email, HTTPS/WebAuthn and deployment secrets require operator configuration. |
+
+## Tests performed
+
+- Backend full Jest suite: 31 test suites passed, 118 tests passed.
+- AI route permission, tenant isolation, business intelligence, prediction, monitoring, queue-related, receipt investigation and accounting tests passed.
+- JavaScript syntax checks passed for changed frontend and backend files.
+
+## Remaining manual validation
+
+- Run browser acceptance tests for every role and workflow.
+- Test offline synchronization with multiple devices and an interrupted connection.
+- Test scheduled reports in the deployed timezone and verify notification delivery.
+- Run load tests against production-like MongoDB data volumes.
+- Configure and verify external AI, email, WhatsApp, HTTPS/WebAuthn and backup services.
+- Obtain qualified-accountant review of financial outputs and payroll policy review.
+
+## Safety boundaries
+
+The AI does not autonomously change inventory, accounting, payroll, employment status, receipts, payments or approvals. Predictions and anomalies remain clearly labelled as calculations, forecasts, recommendations or review signals.

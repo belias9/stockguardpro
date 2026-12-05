@@ -4,10 +4,11 @@
         container.innerHTML = `
             <div class="stats-grid mb-4" id="cash-stats">${ui.loader()}</div>
             <div class="card">
-                <div class="card-header"><h3><i class="fas fa-money-bill"></i> Pending Payments</h3></div>
+                <div class="card-header"><h3><i class="fas fa-money-bill"></i> Pending Payments</h3><button class="btn btn-secondary" onclick="pageCashier.closeSession()">Close today's session</button></div>
                 <div class="card-body"><div id="cash-table">${ui.loader()}</div></div>
             </div>`;
-        await Promise.all([this.loadSession(), this.loadPending()]);
+        container.insertAdjacentHTML('beforeend', `<div class="card mt-4"><div class="card-header"><h3><i class="fas fa-file-invoice"></i> Purchase Receipts</h3></div><div class="card-body"><p class="text-secondary">Read-only purchase records and supplier receipts for verification.</p><div id="cash-purchase-receipts">${ui.loader()}</div></div></div>`);
+        await Promise.all([this.loadSession(), this.loadPending(), this.loadPurchaseReceipts()]);
     }
     async loadSession() {
         try {
@@ -16,6 +17,9 @@
             document.getElementById('cash-stats').innerHTML = `
                 <div class="stat-card"><div class="stat-icon primary"><i class="fas fa-receipt"></i></div><div class="stat-content"><div class="stat-value">${s.totals?.transactionCount || 0}</div><div class="stat-label">Transactions</div></div></div>
                 <div class="stat-card"><div class="stat-icon success"><i class="fas fa-money-bill"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.totals?.totalReceived || 0)}</div><div class="stat-label">Received</div></div></div>
+                <div class="stat-card"><div class="stat-icon primary"><i class="fas fa-chart-line"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.summary?.totalSales || 0)}</div><div class="stat-label">Total confirmed sales</div></div></div>
+                <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-file-invoice-dollar"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.summary?.totalExpenses || 0)}</div><div class="stat-label">Approved expenses</div></div></div>
+                <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-hand-holding-usd"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.totals?.totalReceived || 0)}</div><div class="stat-label">Handover total</div></div></div>
                 <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-exclamation-triangle"></i></div><div class="stat-content"><div class="stat-value">${s.totals?.disputedCount || 0}</div><div class="stat-label">Disputed</div></div></div>`;
         } catch {}
     }
@@ -28,14 +32,24 @@
             const headers = [
                 { key: 'receiptId', label: 'Receipt' },
                 { key: 'totalAmount', label: 'Amount', format: v => ui.formatCurrency(v) },
-                { key: 'paymentMethod', label: 'Method' }
+                { key: 'paymentMethod', label: 'Method' },
+                { key: 'previousConfirmation', label: 'Previous confirmation', format: v => v?.confirmedByName ? `${utils.escapeHtml(v.confirmedByName)}${v.confirmedAt ? ` · ${ui.formatDate(v.confirmedAt)}` : ''}` : 'Pending cashier confirmation' }
             ];
             const actions = [
-                { icon: 'fa-check', title: 'Confirm', class: 'text-success', handler: 'pageCashier.confirm' },
+                { icon: 'fa-check-double', title: 'Confirm / reconfirm', class: 'text-success', handler: 'pageCashier.confirm' },
                 { icon: 'fa-times', title: 'Dispute', class: 'text-danger', handler: 'pageCashier.dispute' }
             ];
             c.innerHTML = ui.generateTable(headers, this.pending, { actions });
         } catch (err) { document.getElementById('cash-table').innerHTML = ui.errorState(err.message); }
+    }
+    async loadPurchaseReceipts() {
+        try {
+            const result = await preRecordApi.list({ limit: 100 });
+            const records = result.preRecords || [];
+            const box = document.getElementById('cash-purchase-receipts');
+            if (!records.length) { box.innerHTML = ui.emptyState('No purchase receipts', 'fa-file-invoice'); return; }
+            box.innerHTML = `<div class="table-container"><table><thead><tr><th>Purchase</th><th>Buyer</th><th>Warehouse</th><th>Status</th><th>Receipt</th></tr></thead><tbody>${records.map(record => `<tr><td>${utils.escapeHtml(record.preRecordId || '')}</td><td>${utils.escapeHtml(record.buyerName || '')}</td><td>${utils.escapeHtml(record.warehouse?.name || '')}</td><td>${ui.statusBadge(record.status)}</td><td>${record.receiptImageUrl ? `<a href="${utils.escapeHtml(record.receiptImageUrl)}" target="_blank" rel="noopener">View receipt</a>` : 'Missing'}</td></tr>`).join('')}</tbody></table></div>`;
+        } catch (err) { const box = document.getElementById('cash-purchase-receipts'); if (box) box.innerHTML = ui.errorState(err.message); }
     }
     confirm(i) {
         const r = this.pending[i];
@@ -53,6 +67,11 @@
     async doDispute(id) {
         try { await cashierApi.dispute(id, { reason: document.getElementById('dr').value }); ui.closeModal(); ui.showToast('success', 'Disputed', 'Done'); this.loadPending(); }
         catch (err) { ui.showToast('error', 'Error', err.message); }
+    }
+    async closeSession() {
+        if (!confirm('Close today\'s cashier session?')) return;
+        try { await cashierApi.close({ notes: 'Closed from cashier page' }); ui.showToast('success', 'Session closed', 'Today\'s cashier session is closed.'); await this.loadSession(); }
+        catch (err) { ui.showToast('error', 'Could not close session', err.message); }
     }
 }
 const pageCashier = new CashierPage();

@@ -7,7 +7,8 @@ const { body, validationResult } = require('express-validator');
 const { protect, authorize } = require('../../middleware/auth');
 const branchService = require('../../services/branchService');
 
-router.use(protect, authorize('employer'));
+router.use(protect);
+const employerOrManager = (req, res, next) => req.user.role === 'employer' ? next() : res.status(403).json({ success: false, error: 'Branch administration is employer-only' });
 
 const validate = (req, res, next) => {
     const errors = validationResult(req);
@@ -18,7 +19,7 @@ const validate = (req, res, next) => {
 };
 
 // GET /api/branches
-router.get('/', async (req, res, next) => {
+router.get('/', employerOrManager, async (req, res, next) => {
     try {
         const result = await branchService.listBranches(req);
         res.json({ success: true, ...result });
@@ -29,7 +30,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // GET /api/branches/:id
-router.get('/:id', async (req, res, next) => {
+router.get('/:id', employerOrManager, async (req, res, next) => {
     try {
         const branch = await branchService.getBranch(req, req.params.id);
         res.json({ success: true, branch });
@@ -40,7 +41,7 @@ router.get('/:id', async (req, res, next) => {
 });
 
 // POST /api/branches
-router.post('/', [
+router.post('/', authorize('employer'), [
     body('name').trim().notEmpty().withMessage('Name required'),
     body('code').optional().trim(),
     body('type').isIn(['store', 'warehouse', 'office', 'mixed']).withMessage('Invalid type'),
@@ -56,7 +57,7 @@ router.post('/', [
 });
 
 // PUT /api/branches/:id
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', authorize('employer'), async (req, res, next) => {
     try {
         const branch = await branchService.updateBranch(req, req.params.id, req.body);
         res.json({ success: true, branch });
@@ -66,8 +67,13 @@ router.put('/:id', async (req, res, next) => {
     }
 });
 
+router.put('/:id/manager-assignment', authorize('employer'), [body('managerId').notEmpty().isMongoId()], validate, async (req, res, next) => {
+    try { res.json({ success: true, branch: await branchService.assignManager(req, req.params.id, req.body.managerId) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 // DELETE /api/branches/:id (soft delete)
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', authorize('employer'), async (req, res, next) => {
     try {
         const branch = await branchService.deactivateBranch(req, req.params.id);
         res.json({ success: true, message: 'Branch deactivated', branch });

@@ -16,10 +16,10 @@ const logger = require('./utils/logger');
 
 // Middleware
 const { sanitize } = require('./middleware/sanitizers');
-const { globalLimiter } = require('./middleware/ratelimiter');
 const { branchContext } = require('./middleware/branchContext');
 const requestLogger = require('./middleware/requestLogger');
 const { errorHandler, notFoundHandler } = require('./middleware/errorhandler');
+const { globalLimiter } = require('./middleware/ratelimiter');
 
 // Socket.IO
 const { initSocket } = require('./config/socket');
@@ -65,13 +65,13 @@ app.use('/uploads/logos', express.static(path.join(__dirname, 'uploads', 'logos'
 // ============================================================
 // 2. CORS
 // ============================================================
-const configuredClientOrigin = process.env.CLIENT_URL || 'http://localhost:3000';
+const configuredClientOrigins = [...new Set([process.env.CLIENT_URL, ...(process.env.CLIENT_URLS || '').split(',')].map(value => String(value || '').trim().replace(/\/$/, '')).filter(Boolean))];
 app.use(cors({
     // During local development, allow the browser's current origin so staff
     // can use the app from another device on the same LAN. Production remains
     // restricted to the configured frontend origin.
     origin: (origin, callback) => {
-        if (!origin || origin === configuredClientOrigin || process.env.NODE_ENV !== 'production') {
+        if (!origin || configuredClientOrigins.includes(String(origin).replace(/\/$/, '')) || process.env.NODE_ENV !== 'production') {
             return callback(null, true);
         }
         return callback(new Error('Origin is not allowed by CORS'));
@@ -134,13 +134,12 @@ app.use(sanitize);
 // ============================================================
 app.use(requestLogger);
 
-// ============================================================
-// 6. Rate limiting (global)
-// ============================================================
-app.use('/api', globalLimiter);
+// Protect every HTTP endpoint against broad abuse. More restrictive
+// route-specific limiters are applied by individual routers as needed.
+app.use(globalLimiter);
 
 // ============================================================
-// 7. Branch context (runs after auth sets req.user in routes)
+// Branch context (runs after auth sets req.user in routes)
 // ============================================================
 app.use(branchContext);
 
@@ -169,6 +168,7 @@ app.use('/api/branches', require('./routes/employer/branches'));
 app.use('/api/warehouses', require('./routes/employer/warehouses'));
 app.use('/api/stores', require('./routes/employer/stores'));
 app.use('/api/users', require('./routes/employer/users'));
+app.use('/api/management-approvals', require('./routes/employer/managementApprovals'));
 app.use('/api/audit', require('./routes/employer/audit'));
 app.use('/api/archive', require('./routes/employer/archive'));
 app.use('/api/logo', require('./routes/employer/logo'));
@@ -190,14 +190,29 @@ app.use('/api/end-of-day', require('./routes/shared/endOfDay'));
 app.use('/api/whatsapp', require('./routes/shared/whatsapp'));
 app.use('/api/communication', require('./routes/shared/communication'));
 app.use('/api/attendance', require('./routes/shared/attendance'));
+app.use('/api/workforce', require('./routes/shared/workforce'));
+app.use('/api/leave', require('./routes/shared/leave'));
 app.use('/api/salary', require('./routes/shared/salary'));
 app.use('/api/accounting', require('./routes/shared/accounting'));
+app.use('/api/support', require('./routes/shared/support'));
 app.use('/api/customers', require('./routes/shared/customers'));
 app.use('/api/dashboard', require('./routes/shared/dashboard'));
 app.use('/api/sync', require('./routes/shared/sync'));
 app.use('/api/company', require('./routes/shared/company'));
+app.use('/api/shareholder-invitations', require('./routes/shared/shareholderInvitations'));
 app.use('/api/subscription', require('./routes/shared/subscription'));
 app.use('/api/devices', require('./routes/shared/devices'));
+app.use('/api/notifications', require('./routes/shared/notifications'));
+// Serve the existing static frontend from Express as well as the API. This
+// keeps local startup to one backend process and makes the company and
+// platform pages available from the same origin.
+const frontendDirectory = path.resolve(__dirname, '../frontend');
+app.use(express.static(frontendDirectory, {
+    dotfiles: 'deny',
+    index: 'index.html',
+    fallthrough: true,
+    maxAge: 0
+}));
 // ============================================================
 // 10. 404 handler (must be before error handler)
 // ============================================================
@@ -212,6 +227,7 @@ app.use(errorHandler);
 // Start server
 // ============================================================
 const PORT = process.env.PORT || 5000;
+const HOST = process.env.HOST || '0.0.0.0';
 
 async function start() {
     try {
@@ -219,8 +235,8 @@ async function start() {
         await connectDB();
         const { startCronJobs } = require('./config/cron');
         startCronJobs();
-        httpServer.listen(PORT, () => {
-            logger.info(`Server running on port ${PORT}`, {
+        httpServer.listen(PORT, HOST, () => {
+            logger.info(`Server running on ${HOST}:${PORT}`, {
                 mode: ENV.mode,
                 env: process.env.NODE_ENV || 'development',
                 security: {

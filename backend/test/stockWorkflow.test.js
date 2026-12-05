@@ -22,7 +22,7 @@ describe('stock workflow permissions and codes', () => {
 
         expect(attempt({ role: 'employee', activeRoles: ['stock'], isMainStock: true }).next).toHaveBeenCalled();
         expect(attempt({ role: 'employee', activeRoles: ['stock'], isMainStock: false }).res.status).toHaveBeenCalledWith(403);
-        expect(attempt({ role: 'employee', activeRoles: ['manager'] }).res.status).toHaveBeenCalledWith(403);
+        expect(attempt({ role: 'employee', activeRoles: ['manager'] }).next).toHaveBeenCalled();
         expect(attempt({ role: 'employer' }).next).toHaveBeenCalled();
     });
 

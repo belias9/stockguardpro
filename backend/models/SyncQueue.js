@@ -26,14 +26,19 @@ const syncQueueSchema = new mongoose.Schema({
     // Sync state
     status: {
         type: String,
-        enum: ['pending', 'syncing', 'synced', 'failed', 'conflict'],
+        enum: ['pending', 'syncing', 'synced', 'failed', 'conflict', 'resolved'],
         default: 'pending',
         index: true
     },
     attempts: { type: Number, default: 0 },
+    lockedAt: { type: Date, default: null },
+    nextAttemptAt: { type: Date, default: Date.now, index: true },
     lastAttemptAt: Date,
     syncedAt: Date,
     error: String,
+    conflictReason: { type: String, default: '', maxlength: 1000 },
+    resolvedAt: { type: Date, default: null },
+    resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 
     // Idempotency
     localId: { type: String, unique: true, required: true },
@@ -44,5 +49,6 @@ const syncQueueSchema = new mongoose.Schema({
 
 syncQueueSchema.index({ company: 1, status: 1, createdAt: 1 });
 syncQueueSchema.index({ status: 1, attempts: 1 });
+syncQueueSchema.index({ status: 1, nextAttemptAt: 1, createdAt: 1 });
 
 module.exports = mongoose.model('SyncQueue', syncQueueSchema);

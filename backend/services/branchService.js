@@ -6,18 +6,20 @@ const Branch = require('../models/Branch');
 const Warehouse = require('../models/Warehouse');
 const User = require('../models/User');
 const auditHelper = require('../utils/auditHelper');
-const { nextSequence, alphaCode } = require('./sequenceService');
+const { nextNamedCode } = require('./sequenceService');
+const { assertPlanLimit } = require('./subscriptionFeatureService');
 
 async function listBranches(req) {
     const { page = 1, limit = 50, isActive } = req.query;
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
+    if (req.user.role !== 'employer') query._id = req.user.branch;
     if (isActive !== undefined) query.isActive = isActive === 'true';
 
     const branches = await Branch.find(query)
         .populate('manager', 'firstName lastName email')
-        .sort({ createdAt: -1 })
+        .sort({ name: 1, code: 1 })
         .skip(skip)
         .limit(parseInt(limit));
 
@@ -32,22 +34,23 @@ async function listBranches(req) {
 }
 
 async function getBranch(req, id) {
-    const branch = await Branch.findOne({ _id: id, company: req.user.company })
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { _id: req.user.branch } : {}) })
         .populate('manager', 'firstName lastName email');
 
     if (!branch) throw { status: 404, message: 'Branch not found' };
 
     // Also get warehouse count
     const warehouseCount = await Warehouse.countDocuments({
-        branch: branch._id, isActive: true
+        isActive: true, $or: [{ branch: branch._id }, { isCentral: true, servedBranches: branch._id }]
     });
 
     return { ...branch.toObject(), warehouseCount };
 }
 
 async function createBranch(req, data) {
+    await assertPlanLimit(req.user.company, 'branches');
     const { name, type, address, phone, managerId } = data;
-    const code = String(data.code || '').trim().toUpperCase() || `BR${alphaCode(await nextSequence(req.user.company, 'branch'), 3)}`;
+    const code = String(data.code || '').trim().toUpperCase() || await nextNamedCode(Branch, 'code', req.user.company, 'branch', name, 'BRN');
 
     // Check unique code in company
     const existing = await Branch.findOne({
@@ -168,4 +171,16 @@ async function deactivateBranch(req, id) {
     return branch;
 }
 
-module.exports = { listBranches, getBranch, createBranch, updateBranch, deactivateBranch };
+async function assignManager(req, id, managerId) {
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, isActive: true });
+    if (!branch) throw { status: 404, message: 'Branch not found' };
+    const manager = await User.findOne({ _id: managerId, company: req.user.company, role: 'employee', isActive: true, activeRoles: 'manager' });
+    if (!manager) throw { status: 400, message: 'Choose an active employee with the Manager function' };
+    branch.manager = manager._id;
+    manager.branch = branch._id;
+    await Promise.all([branch.save(), manager.save()]);
+    await auditHelper.log(req, { action: 'BRANCH_MANAGER_ASSIGN', entityType: 'Branch', entityId: branch._id, entityName: branch.name, changes: { managerId: manager._id } });
+    return branch.populate('manager', 'firstName lastName email employeeId activeRoles');
+}
+
+module.exports = { listBranches, getBranch, createBranch, updateBranch, deactivateBranch, assignManager };

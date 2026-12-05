@@ -7,6 +7,46 @@ const User = require('../models/User');
 const Device = require('../models/Device');
 const Company = require('../models/company');
 const auditHelper = require('../utils/auditHelper');
+const LeaveRequest = require('../models/LeaveRequest');
+
+function distanceMeters(a, b) {
+    const earth = 6371000;
+    const r = Math.PI / 180;
+    const dLat = (b.latitude - a.latitude) * r;
+    const dLng = (b.longitude - a.longitude) * r;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.latitude * r) * Math.cos(b.latitude * r) * Math.sin(dLng / 2) ** 2;
+    return earth * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x));
+}
+
+function phoneAttendanceData(req, data, company) {
+    const location = data.location || (data.latitude !== undefined ? { latitude: data.latitude, longitude: data.longitude } : null);
+    const configured = company.settings?.attendance || {};
+    if (configured.method === 'biometric') throw { status: 403, message: 'Phone attendance is disabled; use the configured biometric device' };
+    const lat = Number(location?.latitude), lng = Number(location?.longitude);
+    const hasFence = Number.isFinite(configured.latitude) && Number.isFinite(configured.longitude);
+    if ((configured.requireLocation || hasFence) && (!Number.isFinite(lat) || !Number.isFinite(lng))) throw { status: 400, message: 'Location permission is required to clock in or out' };
+    if (Number.isFinite(lat) && Number.isFinite(lng) && hasFence) {
+        const distance = distanceMeters({ latitude: configured.latitude, longitude: configured.longitude }, { latitude: lat, longitude: lng });
+        if (distance > (configured.radiusMeters || 150)) throw { status: 403, message: `You are outside the attendance location (${Math.round(distance)}m away)` };
+    }
+    const deviceKey = String(data.deviceKey || req.get('x-device-key') || '').trim().slice(0, 160);
+    if (configured.blockSharedPhone && !deviceKey) throw { status: 400, message: 'This company requires a device key for phone attendance' };
+    return { location: Number.isFinite(lat) && Number.isFinite(lng) ? { latitude: lat, longitude: lng } : null, deviceKey };
+}
+
+async function preventSharedPhone(req, company, today, employeeId, deviceKey) {
+    if (!company.settings?.attendance?.blockSharedPhone || !deviceKey) return;
+    const reused = await Attendance.findOne({ company: company._id, date: today, employee: { $ne: employeeId }, $or: [{ 'clockIn.deviceKey': deviceKey }, { 'clockOut.deviceKey': deviceKey }] }).select('+clockIn.deviceKey +clockOut.deviceKey employee');
+    if (reused) {
+        await auditHelper.log(req, { action: 'ATTENDANCE_SHARED_PHONE_BLOCKED', entityType: 'Attendance', entityId: reused._id, entityName: 'Shared phone attendance attempt', company: company._id, branch: req.attendanceBranch || req.user.branch });
+        throw { status: 409, message: 'This phone has already recorded another employee today. Use your own phone.' };
+    }
+}
+
+function canSelfAttend(req, user) {
+    if (user.role === 'employee') return true;
+    return user.role === 'employer' && !!req.passkeyVerified && !!req.attendanceDevice && !!req.attendanceBranch;
+}
 
 // ============================================================
 // Clock in (public — requires device key)
@@ -14,7 +54,7 @@ const auditHelper = require('../utils/auditHelper');
 async function clockIn(req, data) {
     const employeeId = req.user?._id;
     const companyId = req.user?.company;
-    const deviceId = 'WEB_SESSION';
+    const deviceId = req.attendanceDevice?.deviceId || 'WEB_SESSION';
     const method = req.passkeyVerified ? 'passkey' : 'web';
     if (!employeeId || !companyId) throw { status: 401, message: 'Sign in to record attendance' };
 
@@ -27,12 +67,13 @@ async function clockIn(req, data) {
     });
     if (!employee) throw { status: 404, message: 'Employee not found or inactive' };
 
-    if (employee.role !== 'employee') throw { status: 403, message: 'Only employees can use self-service attendance' };
+    if (!canSelfAttend(req, employee)) throw { status: 403, message: 'Employer attendance requires an enrolled shared-phone passkey and configured branch' };
 
     // Get company settings
     const company = await Company.findById(companyId);
     const expectedStart = company.settings?.workingHours?.start || '08:00';
     const expectedEnd = company.settings?.workingHours?.end || '17:00';
+    const phoneData = method === 'web' ? phoneAttendanceData(req, data, company) : { location: null, deviceKey: null };
 
     // Today's date
     const today = new Date();
@@ -47,25 +88,41 @@ async function clockIn(req, data) {
     if (attendance && attendance.clockIn?.time) {
         throw { status: 400, message: 'Already clocked in today' };
     }
+    if (attendance && req.attendanceBranch && String(attendance.branch) !== String(req.attendanceBranch)) throw { status: 409, message: 'Attendance was already created under a different branch today' };
 
     if (!attendance) {
         attendance = new Attendance({
             company: companyId,
-            branch: employee.branch,
+            branch: req.attendanceBranch || employee.branch,
             employee: employeeId,
             date: today
         });
     }
+    await preventSharedPhone(req, company, today, employeeId, phoneData.deviceKey);
 
     attendance.recordClockIn({
         deviceId,
-        deviceRef: null,
+        deviceRef: req.attendanceDevice?._id || null,
         fingerprintVerified: false,
         faceVerified: false,
         ipAddress: req.ip,
+        deviceKey: phoneData.deviceKey,
+        location: phoneData.location,
         method,
         expectedStart
     });
+
+    if (employee.role === 'employee') {
+        const permission = await LeaveRequest.findOne({ company: companyId, employee: employeeId, requestType: 'late_permission', status: 'approved', startDate: { $lte: today }, endDate: { $gte: today } }).sort({ decisionAt: -1 });
+        if (permission) {
+            const [allowedHour, allowedMinute] = permission.expectedArrivalTime.split(':').map(Number);
+            const allowedUntil = new Date(today); allowedUntil.setHours(allowedHour, allowedMinute, 0, 0);
+            if (new Date() <= allowedUntil) {
+                attendance.latePermission = { request: permission._id, allowedUntil: permission.expectedArrivalTime, usedAt: new Date() };
+                attendance.status = 'present';
+            }
+        }
+    }
 
     await attendance.save();
 
@@ -75,12 +132,14 @@ async function clockIn(req, data) {
         entityId: attendance._id,
         entityName: `${employee.firstName} ${employee.lastName}`,
         company: companyId,
-        branch: employee.branch
+        branch: req.attendanceBranch || employee.branch
     });
 
     return {
         attendance: attendance.toPublicJSON(),
-        message: attendance.status === 'late'
+            message: attendance.latePermission?.request
+                ? `Your approved late arrival until ${attendance.latePermission.allowedUntil} was recorded`
+                : attendance.status === 'late'
             ? `You are ${attendance.workingHours.lateMinutes} minutes late`
             : 'Clocked in successfully'
     };
@@ -92,7 +151,7 @@ async function clockIn(req, data) {
 async function clockOut(req, data) {
     const employeeId = req.user?._id;
     const companyId = req.user?.company;
-    const deviceId = 'WEB_SESSION';
+    const deviceId = req.attendanceDevice?.deviceId || 'WEB_SESSION';
     const method = req.passkeyVerified ? 'passkey' : 'web';
     if (!employeeId || !companyId) throw { status: 401, message: 'Sign in to record attendance' };
 
@@ -103,10 +162,11 @@ async function clockOut(req, data) {
     });
     if (!employee) throw { status: 404, message: 'Employee not found' };
 
-    if (employee.role !== 'employee') throw { status: 403, message: 'Only employees can use self-service attendance' };
+    if (!canSelfAttend(req, employee)) throw { status: 403, message: 'Employer attendance requires an enrolled shared-phone passkey and configured branch' };
 
     const company = await Company.findById(companyId);
     const expectedEnd = company.settings?.workingHours?.end || '17:00';
+    const phoneData = method === 'web' ? phoneAttendanceData(req, data, company) : { location: null, deviceKey: null };
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -116,17 +176,21 @@ async function clockOut(req, data) {
         date: today
     });
     if (!attendance) throw { status: 400, message: 'No clock-in found for today' };
+    if (req.attendanceBranch && String(attendance.branch) !== String(req.attendanceBranch)) throw { status: 409, message: 'Clock-out must be recorded at the branch where the employee clocked in' };
 
     if (attendance.clockOut?.time) {
         throw { status: 400, message: 'Already clocked out today' };
     }
+    await preventSharedPhone(req, company, today, employeeId, phoneData.deviceKey);
 
     attendance.recordClockOut({
         deviceId,
-        deviceRef: null,
+        deviceRef: req.attendanceDevice?._id || null,
         fingerprintVerified: false,
         faceVerified: false,
         ipAddress: req.ip,
+        deviceKey: phoneData.deviceKey,
+        location: phoneData.location,
         method,
         expectedEnd
     });
@@ -139,7 +203,7 @@ async function clockOut(req, data) {
         entityId: attendance._id,
         entityName: `${employee.firstName} ${employee.lastName}`,
         company: companyId,
-        branch: employee.branch
+        branch: req.attendanceBranch || employee.branch
     });
 
     return {
@@ -168,8 +232,10 @@ async function getToday(req) {
     else if (req.branch) query.branch = req.branch;
 
     const attendances = await Attendance.find(query)
-        .populate('employee', 'firstName lastName employeeId')
+        .populate('employee', 'firstName lastName employeeId role')
         .populate('branch', 'name code');
+    const employerAttendance = attendances.filter(a => a.employee?.role === 'employer');
+    const employeeAttendances = attendances.filter(a => a.employee?.role === 'employee');
 
     // Get all active employees
     const employeeQuery = {
@@ -183,15 +249,16 @@ async function getToday(req) {
 
     const allEmployees = await User.find(employeeQuery).select('firstName lastName employeeId');
 
-    const presentIds = attendances.filter(a => a.status === 'present' || a.status === 'late').map(a => a.employee?._id.toString());
+    const presentIds = employeeAttendances.filter(a => a.status === 'present' || a.status === 'late').map(a => a.employee?._id.toString());
     const notYetClocked = allEmployees.filter(e => !presentIds.includes(e._id.toString()));
 
     return {
-        present: attendances.filter(a => a.status === 'present'),
-        late: attendances.filter(a => a.status === 'late'),
-        absent: attendances.filter(a => a.status === 'absent'),
-        onLeave: attendances.filter(a => a.status === 'on_leave'),
-        earlyDeparture: attendances.filter(a => a.status === 'early_departure'),
+        present: employeeAttendances.filter(a => a.status === 'present'),
+        late: employeeAttendances.filter(a => a.status === 'late'),
+        absent: employeeAttendances.filter(a => a.status === 'absent'),
+        onLeave: employeeAttendances.filter(a => a.status === 'on_leave'),
+        earlyDeparture: employeeAttendances.filter(a => a.status === 'early_departure'),
+        employerAttendance,
         notYetClocked,
         totalEmployees: allEmployees.length
     };
@@ -347,23 +414,34 @@ async function setAttendanceDevice(req, employeeId) {
 
     if (req.user.role !== 'employer') throw { status: 403, message: 'Employer only' };
 
-    const employee = await User.findOne({ _id: employeeId, company: req.user.company });
+    const employee = await User.findOne({ _id: employeeId, company: req.user.company, role: 'employee', isActive: true, accountClosed: false });
     if (!employee) throw { status: 404, message: 'Employee not found' };
 
-    // Create new device based on employee
-    const rawKey = Device.generateApiKey();
-    const device = await Device.create({
-        company: req.user.company,
-        branch: employee.branch,
-        name: `${employee.firstName} ${employee.lastName}'s Device`,
-        deviceId: 'EMP_' + employee._id.toString(),
-        type: 'phone',
-        apiKey: rawKey,
-        assignedTo: employee._id,
-        registeredBy: req.user._id
+    // Attendance station selection is company-wide and exclusive. Reuse the
+    // employee's registered station when possible so changing stations does
+    // not create orphaned devices or invalidate its kiosk URL unnecessarily.
+    await Device.updateMany({ company: req.user.company, isSharedAttendance: true, isActive: true }, {
+        $set: { isActive: false, deactivatedAt: new Date(), deactivatedBy: req.user._id, connectionStatus: 'offline' }
     });
+    const deviceId = 'EMP_' + employee._id.toString();
+    let device = await Device.findOne({ company: req.user.company, deviceId, type: 'phone' }).select('+apiKey');
+    let rawKey = null;
+    if (device) {
+        device.isActive = true;
+        device.isSharedAttendance = true;
+        device.branch = employee.branch;
+        device.attendanceBranches = [employee.branch];
+        device.assignedTo = employee._id;
+        device.deactivatedAt = null;
+        device.deactivatedBy = null;
+        device.connectionStatus = 'not_configured';
+        await device.save();
+    } else {
+        rawKey = Device.generateApiKey();
+        device = await Device.create({ company: req.user.company, branch: employee.branch, attendanceBranches: [employee.branch], isSharedAttendance: true, name: `${employee.firstName} ${employee.lastName}'s Device`, deviceId, type: 'phone', apiKey: rawKey, assignedTo: employee._id, registeredBy: req.user._id, supportedModalities: ['passkey'], connectionType: 'browser' });
+    }
 
-    return { device: device.toPublicJSON(), apiKey: rawKey };
+    return { device: device.toPublicJSON(), ...(rawKey ? { apiKey: rawKey } : {}) };
 }
 module.exports = {
     clockIn,
@@ -372,5 +450,6 @@ module.exports = {
     getEmployeeAttendance,
     submitAbsenceReason,
     autoMarkAbsent,
-    setAttendanceDevice
+    setAttendanceDevice,
+    canSelfAttend
 };

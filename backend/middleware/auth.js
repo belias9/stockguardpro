@@ -52,9 +52,35 @@ const protect = async (req, res, next) => {
 
         req.user = user;
         req.company = company;
+
+        // Establish the selected branch as soon as authentication succeeds so
+        // every protected route (not only routes using authorizeBranch) gets
+        // the same tenant/branch scope.
+        if (user.role === 'employer') {
+            const requestedBranch = req.headers['x-branch-id'];
+            if (requestedBranch && requestedBranch !== 'all') {
+                const Branch = require('../models/Branch');
+                const selected = await Branch.findOne({ _id: requestedBranch, company: user.company, isActive: true }).select('_id').lean();
+                if (!selected) return res.status(403).json({ success: false, error: 'Branch not authorized' });
+                req.branch = selected._id;
+            } else req.branch = null;
+        } else req.branch = user.branch || null;
+
+        // Enforce platform subscription access centrally for mutating company
+        // operations. Subscription/payment/support/auth endpoints remain usable
+        // so an employer can recover an account or complete payment.
+        const mutating = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+        const subscriptionExempt = ['/api/auth', '/api/subscription', '/api/support', '/api/notifications'].some(prefix => (req.baseUrl || '').startsWith(prefix));
+        if (mutating && !subscriptionExempt) {
+            const Subscription = require('../models/Subscription');
+            const subscription = await Subscription.findOne({ company: user.company }).select('status accessPolicy expiresAt trialEndsAt').lean();
+            if (subscription && subscription.accessPolicy !== 'full') {
+                return res.status(423).json({ success: false, error: 'This company subscription currently allows read-only access', code: 'SUBSCRIPTION_WRITE_BLOCKED' });
+            }
+        }
         if (user.role === 'employee') {
             const Policy = require('../models/CompanyPolicy');
-            const requiredPolicies = await Policy.find({ company: user.company, active: true, requiresAcknowledgment: true }).select('version acknowledgments.employee acknowledgments.version');
+            const requiredPolicies = await Policy.find({ company: user.company, active: true, requiresAcknowledgment: true, $or: [{ branch: null }, ...(user.branch ? [{ branch: user.branch }] : [])] }).select('version acknowledgments.employee acknowledgments.version');
             const pendingAcknowledgment = requiredPolicies.some(p => !p.acknowledgments.some(a => String(a.employee) === String(user._id) && a.version === p.version));
             const inPoliciesRoute = (req.baseUrl || '').startsWith('/api/policies');
             const canEnrollPasskey = (req.baseUrl || '').startsWith('/api/attendance') && /^\/passkeys\/register\/(options|verify)$/.test(req.path);
@@ -133,7 +159,8 @@ const authorizeFunction = (...functions) => {
 
         // Employee must have one of the required active roles
         const activeRoles = req.user.activeRoles || [];
-        const hasFunction = functions.some(fn => activeRoles.includes(fn));
+        const taskAliases = { stock: 'inventory.adjust', sales: 'receipts.create', accounting: 'accounting.view', cashier: 'accounting.create' };
+        const hasFunction = functions.some(fn => activeRoles.includes(fn) || (fn === 'stock' && activeRoles.includes('main_stock')) || (taskAliases[fn] && req.user.delegatedPermissions?.some(p => p.key === taskAliases[fn] && p.enabled)));
 
         if (!hasFunction) {
             logger.warn('[Auth] Function denied', {
@@ -157,7 +184,7 @@ const authorizeTask = (...requirements) => (req, res, next) => {
     if (!req.user) return res.status(401).json({ success: false, error: 'Not authenticated' });
     const granted = requirements.some(key => key.includes('.')
         ? req.user.delegatedPermissions?.some(p => p.key === key && p.enabled)
-        : req.user.activeRoles?.includes(key));
+        : req.user.activeRoles?.includes(key) || (key === 'stock' && req.user.activeRoles?.includes('main_stock')));
     if (req.user.role === 'employer' || granted) return next();
     logger.warn('[Auth] Delegated task denied', { userId: req.user._id, requirements, path: req.path });
     return res.status(403).json({ success: false, error: 'Employer has not granted this task permission' });
@@ -167,7 +194,7 @@ const authorizeTask = (...requirements) => (req, res, next) => {
 // main stock employee. Employers retain company-owner access.
 const authorizeMainStock = (req, res, next) => {
     if (!req.user) return res.status(401).json({ success: false, error: 'Not authenticated' });
-    if (req.user.role === 'employer' || (req.user.activeRoles?.includes('stock') && req.user.isMainStock)) return next();
+    if (req.user.role === 'employer' || req.user.activeRoles?.includes('manager') || req.user.activeRoles?.includes('main_stock') || (req.user.activeRoles?.includes('stock') && req.user.isMainStock) || req.user.delegatedPermissions?.some(p => p.key === 'inventory.adjust' && p.enabled)) return next();
     logger.warn('[Auth] Main stock operation denied', { userId: req.user._id, path: req.path });
     return res.status(403).json({ success: false, error: 'Only Main Stock Personnel or the employer can perform this operation' });
 };

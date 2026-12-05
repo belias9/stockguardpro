@@ -170,6 +170,15 @@ class StockGuardProApp {
     }
 
     async showDashboard() {
+        // Refresh responsibility assignments so a user does not need to log
+        // out and back in before the new branch/warehouse appears.
+        try {
+            const profile = await api.get('/auth/profile');
+            if (profile.user) {
+                auth.user = { ...auth.user, ...profile.user };
+                localStorage.setItem(CONFIG.STORAGE_KEYS.USER, JSON.stringify(auth.user));
+            }
+        } catch (err) { console.warn('Profile responsibilities could not be refreshed:', err.message); }
         // Hide login, show dashboard
         document.getElementById('login-screen').classList.add('hidden');
         const dash = document.getElementById('main-dashboard');
@@ -199,14 +208,16 @@ class StockGuardProApp {
                     if (switcher) switcher.style.display = 'block';
 
                     const res = await branchesApi.list();
+                    this.availableBranches = res.branches || [];
                     const sel = document.getElementById('branch-select');
                     if (sel) {
-                        (res.branches || []).forEach(b => {
+                        (this.availableBranches || []).forEach(b => {
                             const opt = document.createElement('option');
                             opt.value = b._id;
                             opt.textContent = `${b.name} (${b.code})`;
                             sel.appendChild(opt);
                         });
+                        sel.value = auth.selectedBranch?.id || '';
                     }
                 }
             } catch (err) {
@@ -217,14 +228,25 @@ class StockGuardProApp {
 
         // 4. Set user info in sidebar
         document.getElementById('sidebar-user-name').textContent = `${auth.user.firstName} ${auth.user.lastName}`;
-        document.getElementById('sidebar-user-role').textContent = auth.user.role === 'employer' ? 'Employer' : (auth.user.activeRoles?.[0] || 'Employee');
+        const roleLabel = auth.user.role === 'employer' ? 'Employer' : (auth.user.activeRoles?.map(role => role === 'main_stock' ? 'Main Stock' : role.charAt(0).toUpperCase() + role.slice(1)).join(', ') || 'Employee');
+        const responsibilities = [
+            ...(auth.user.managedBranches || []).map(branch => `Manager of ${branch.name || branch.code}`),
+            ...(auth.user.managedWarehouses || []).map(warehouse => `In charge of ${warehouse.code || warehouse.name}`)
+        ];
+        document.getElementById('sidebar-user-role').textContent = [roleLabel, ...responsibilities].join(' · ');
         document.getElementById('company-name-display').textContent = auth.company.name;
-        i18n?.init();
+        try {
+            const accessSettings = await api.get('/company/access-settings');
+            auth.company.settings = { ...(auth.company.settings || {}), managerAccess: accessSettings.managerAccess || {} };
+            localStorage.setItem(CONFIG.STORAGE_KEYS.COMPANY, JSON.stringify(auth.company));
+        } catch (err) { console.warn('Manager access settings could not be loaded:', err.message); }
+        if (i18n) await i18n.init();
         await this.refreshCompanyBranding();
 
         // 5. Render sidebar menu
         ui.renderSidebar(resolveMenu(auth.user));
         ui.initSidebar();
+        refreshNotificationBadges();
 
         // 6. Bind shell listeners
         document.getElementById('logout-btn')?.addEventListener('click', () => auth.logout());
@@ -243,9 +265,17 @@ class StockGuardProApp {
 
         // 8. Register pages
         this.registerPages();
+        window.addEventListener('sgp:languageChanged', () => {
+            ui.renderSidebar(resolveMenu(auth.user));
+            if (router.currentPage) router.navigate(router.currentPage);
+            setTimeout(() => window.i18n?.translateVisibleText(), 0);
+        });
 
-        // 9. Navigate to dashboard
-        router.navigate(auth.user.mustAcknowledgePolicies ? 'policies' : 'dashboard');
+        // 9. Restore the current route after a refresh.
+        const requestedPage = window.location.hash.replace(/^#/, '');
+        const initialPage = auth.user.mustAcknowledgePolicies ? 'policies' :
+            (requestedPage && router.routes[requestedPage] && access.canAccess(requestedPage) ? requestedPage : 'dashboard');
+        router.navigate(initialPage);
     }
     async refreshCompanyBranding() {
         const name = document.getElementById('company-name-display');
@@ -278,15 +308,24 @@ class StockGuardProApp {
     }
 
     async switchBranch(branchId) {
-        if (!branchId) {
-            auth.setSelectedBranch(null);
-        } else {
-            const res = await branchesApi.list();
-            const branch = (res.branches || []).find(b => b._id === branchId);
-            if (branch) auth.setSelectedBranch({ id: branchId, name: branch.name });
+        try {
+            if (!branchId) {
+                auth.setSelectedBranch(null);
+            } else {
+                const branch = (this.availableBranches || []).find(b => String(b._id) === String(branchId));
+                if (!branch) throw new Error('Selected branch is not available');
+                auth.setSelectedBranch({ id: branch._id, name: branch.name, code: branch.code });
+            }
+            const select = document.getElementById('branch-select');
+            if (select) select.value = auth.selectedBranch?.id || '';
+            // Rebuild navigation immediately so branch-only pages and global
+            // governance/subscription pages reflect the new context.
+            ui.renderSidebar(resolveMenu(auth.user));
+            ui.showToast('info', 'Branch switched', branchId ? 'Viewing ' + auth.selectedBranch?.name : 'Viewing all branches');
+            await router.handle();
+        } catch (err) {
+            ui.showToast('error', 'Branch switch failed', err.message);
         }
-        ui.showToast('info', 'Branch switched', branchId ? 'Viewing ' + auth.selectedBranch?.name : 'Viewing all branches');
-        router.navigate(router.currentPage || 'dashboard');
 }
 
    registerPages() {
@@ -295,6 +334,7 @@ class StockGuardProApp {
     router.register('tutorial', pageTutorial);
     router.register('ai', pageAI);
     router.register('attendance', pageAttendance);
+    router.register('leave', pageLeave);
     router.register('salary', pageSalary);
     router.register('accounting', pageAccounting);
     router.register('permissions', pagePermissions);
@@ -302,27 +342,26 @@ class StockGuardProApp {
     router.register('applicants', pageApplicants);
     router.register('governance', pageGovernance);
     router.register('messages', pageMessages);
+    router.register('support', pageSupport);
     router.register('settings', pageSettings);
 
     // Employer pages
-    router.register('branches', pageBranches);
+    router.register('branch-detail', pageBranchDetail);
+    router.register('employees-by-branch', pageEmployeesBranch);
     router.register('stores', pageStores);
     router.register('archive', pageArchive);
     router.register('subscription', pageSubscription);
-    router.register('warehouses', pageWarehouses);
     router.register('users', pageUsers);
-    router.register('employees', pageUsers);  // alias
     router.register('inventory', pageInventory);
     router.register('low-stock', pageLowStock);
     router.register('withdrawals', pageWithdrawals);
     router.register('receipts', pageReceipts);
     router.register('inventory-mode', pageInventoryMode);
     router.register('customers', pageCustomers);
+    router.register('suppliers', pageSuppliers);
     router.register('audit', pageAudit);
     router.register('reports', pageReports);
     router.register('end-of-day', pageEndOfDay);
-    router.register('branch-detail', pageBranchDetail);
-    router.register('employees-by-branch', pageEmployeesBranch);
     
         // Employee function pages
     router.register('stock-ops', pageStockOps);
@@ -332,6 +371,18 @@ class StockGuardProApp {
     router.register('shop-buyer', pageShopBuyer);
     router.register('browse-inventory', pageInventoryBrowse);
 }
+}
+
+async function refreshNotificationBadges() {
+    try {
+        const result = await api.get('/notifications/unread-count');
+        const counts = result.byPage || {};
+        document.querySelectorAll('[data-notification-page]').forEach(badge => {
+            const count = Number(counts[badge.dataset.notificationPage] || 0);
+            badge.textContent = count > 99 ? '99+' : String(count);
+            badge.classList.toggle('hidden', count === 0);
+        });
+    } catch (err) { /* notification badges are non-blocking */ }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

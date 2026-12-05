@@ -5,7 +5,9 @@
  */
 const logger = require('../utils/logger');
 
-const branchContext = (req, res, next) => {
+const Branch = require('../models/Branch');
+
+const branchContext = async (req, res, next) => {
     if (!req.user) {
         req.branch = null;
         return next();
@@ -15,6 +17,10 @@ const branchContext = (req, res, next) => {
     if (req.user.role === 'employer') {
         const headerBranch = req.headers['x-branch-id'];
         req.branch = (headerBranch && headerBranch !== 'all') ? headerBranch : null;
+        if (req.branch) {
+            const branch = await Branch.findOne({ _id: req.branch, company: req.user.company, isActive: true }).select('_id').lean();
+            if (!branch) return res.status(403).json({ success: false, error: 'Selected branch is not part of this company' });
+        }
         return next();
     }
 

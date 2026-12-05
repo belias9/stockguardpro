@@ -33,7 +33,7 @@ router.get('/', async (req, res, next) => {
     catch (err) { next(err); }
 });
 router.post('/generate', authorize('employer'), async (req, res, next) => {
-    try { const company = await Company.findById(req.user.company); const reports = await service.generateCompanyReports(company); await require('../../models/EndOfDayReport').populate(reports,{path:'branch',select:'name code'}); res.json({ success: true, reports: reports.map(r => r.toPublicJSON()) }); }
+    try { const company = await Company.findById(req.user.company); const reports = await service.generateCompanyReports(company, new Date(), req.branch || null); await require('../../models/EndOfDayReport').populate(reports,{path:'branch',select:'name code'}); res.json({ success: true, reports: reports.map(r => r.toPublicJSON()) }); }
     catch (err) { next(err); }
 });
 module.exports = router;

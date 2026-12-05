@@ -1,21 +1,22 @@
 ﻿class ReceiptsPage {
-    constructor() { this.receipts = []; this.items = []; this.rows = []; }
+    constructor() { this.receipts = []; this.items = []; this.rows = []; this.receiptDraft = {}; }
 
     async render(container) {
+        this.viewDate = new Date().toISOString().slice(0, 10);
         container.innerHTML = `
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-receipt"></i> Receipts</h3>
-                    <button class="btn btn-primary" onclick="pageReceipts.showCreate()"><i class="fas fa-plus"></i> New Receipt</button>
+                    <div class="flex gap-2"><button class="btn btn-secondary" onclick="pageReceipts.changeDate(-1)">‹</button><input id="receipt-view-date" type="date" value="${this.viewDate}" onchange="pageReceipts.setDate(this.value)"><button class="btn btn-secondary" onclick="pageReceipts.changeDate(1)">›</button>${auth.user.activeRoles?.includes('cashier') ? '<button class="btn btn-warning" onclick="pageReceipts.closeTodaySession()">Close today\'s session</button>' : ''}<button class="btn btn-primary" onclick="pageReceipts.showCreate()"><i class="fas fa-plus"></i> New Receipt</button></div>
                 </div>
-                <div class="card-body"><div id="rc-table">${ui.loader()}</div></div>
+                <div class="card-body"><div id="receipt-composer" class="hidden mb-4"></div><div id="rc-table">${ui.loader()}</div></div>
             </div>`;
         await this.load();
     }
 
     async load() {
         try {
-            const res = await receiptsApi.list({ limit: 100 });
+            const res = await receiptsApi.list({ limit: 100, startDate: `${this.viewDate}T00:00:00`, endDate: `${this.viewDate}T23:59:59.999` });
             this.receipts = res.receipts || [];
             this.renderTable();
         } catch (err) { document.getElementById('rc-table').innerHTML = ui.errorState(err.message); }
@@ -25,13 +26,14 @@
         const c = document.getElementById('rc-table');
         if (!this.receipts.length) { c.innerHTML = ui.emptyState('No receipts', 'fa-receipt'); return; }
         const headers = [
-            { key: 'receiptId', label: 'ID' },
+            { key: 'receiptId', label: 'ID', format: (v, row, index) => `<button class="btn btn-link p-0" onclick="pageReceipts.view(${index})" title="View receipt">${utils.escapeHtml(v || '')}</button>` },
             { key: 'customer', label: 'Customer', format: v => v?.name || 'Walk-in' },
             { key: 'totalAmount', label: 'Total', format: v => ui.formatCurrency(v) },
             { key: 'paymentStatus', label: 'Payment', format: v => ui.statusBadge(v || 'pending') },
             { key: 'createdAt', label: 'Date', format: v => ui.formatDate(v) }
         ];
         const actions = [
+            { icon: 'fa-edit', title: 'Edit receipt / request approval', class: 'text-warning', condition: r => !['cancelled', 'refunded'].includes(r.status), handler: 'pageReceipts.edit' },
             { icon: 'fa-print', title: 'Print', class: 'text-primary', handler: 'pageReceipts.print' },
             { icon: 'fa-language', title: 'Translate / print language', class: 'text-info', handler: 'pageReceipts.translate' },
             { icon: 'fa-whatsapp', title: 'WhatsApp', class: 'text-success', handler: 'pageReceipts.sendWA' },
@@ -41,15 +43,24 @@
         ];
         c.innerHTML = ui.generateTable(headers, this.receipts, { actions });
     }
+    setDate(value) { if (!value) return; this.viewDate = value; this.load(); }
+    changeDate(offset) { const date = new Date(`${this.viewDate}T12:00:00`); date.setDate(date.getDate() + offset); this.setDate(date.toISOString().slice(0, 10)); }
+    async closeTodaySession() {
+        if (!confirm('Close today\'s cashier session? The expected amount will be sent to the Employer or Manager for confirmation.')) return;
+        try { await cashierApi.close({ notes: 'Closed from receipts page' }); ui.showToast('success', 'Session closed', 'The expected cash handover is now awaiting confirmation.'); } catch (err) { ui.showToast('error', 'Could not close session', err.message); }
+    }
 
     async showCreate() {
         try {
-            const [inv, locations] = await Promise.all([inventoryApi.list({ limit: 500 }), inventoryApi.storeOptions()]);
+            const [inv, locations, customerResult, taxResult] = await Promise.all([inventoryApi.list({ limit: 500 }), inventoryApi.storeOptions(), customersApi.list({ limit: 200 }), accountingApi.configuration().catch(() => ({ config: { taxRates: [] } }))]);
             this.items = inv.items || [];
             this.stores = locations.stores || [];
+            this.customers = customerResult.customers || [];
+            this.taxRates = taxResult.config?.taxRates || [];
             if (!this.items.length) { ui.showToast('warning', 'No items', 'Add inventory first'); return; }
             if (!this.stores.length) { ui.showToast('warning', 'No stores', 'Create an active store before making sales'); return; }
-            this.rows = [{ itemId: '', qty: 1, price: 0 }];
+        this.rows = [{ itemId: '', qty: 1, price: 0, mode: 'pieces', qpc: 0 }];
+        this.receiptDraft = { customerName: '', customerPhone: '', paymentMethod: 'cash', taxCode: '', storeId: this.stores[0]?._id || '' };
             this.renderCreateModal();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
@@ -58,51 +69,69 @@
         const rowsHtml = this.rows.map((r, i) => `
             <div class="rc-row grid-4 gap-2 mb-2">
                 <div class="form-group"><label>Item</label>
-                    <select onchange="pageReceipts.setItem(${i}, this)" required>
-                        <option value="">Select</option>
-                        ${this.items.map(it => `<option value="${it._id}" data-price="${it.sellingPrice || it.unitCost}" ${r.itemId === it._id ? 'selected' : ''}>${it.name} (${it.itemCode})</option>`).join('')}
-                    </select>
+                    <input list="receipt-items" value="${utils.escapeHtml(this.items.find(it=>it._id===r.itemId)?.name || '')}" placeholder="Type item name or code" onchange="pageReceipts.setItemSearch(${i}, this)" required>
                 </div>
-                <div class="form-group"><label>Qty</label><input type="number" value="${r.qty}" min="1" onchange="pageReceipts.setQty(${i}, this)"></div>
-                <div class="form-group"><label>Price</label><input type="number" value="${r.price}" step="0.01" onchange="pageReceipts.setP(${i}, this)"></div>
+                <div class="form-group"><label>Sold as</label><select onchange="pageReceipts.setMode(${i}, this)"><option value="pieces" ${r.mode !== 'cartons' ? 'selected' : ''}>Pieces</option><option value="cartons" ${r.mode === 'cartons' ? 'selected' : ''}>Cartons</option></select></div>
+                <div class="form-group"><label>${r.mode === 'cartons' ? 'Quantity (cartons)' : 'Quantity (pieces)'}</label><input type="number" value="${r.qty}" min="0.01" step="0.01" onchange="pageReceipts.setQty(${i}, this)"></div>
+                <div class="form-group"><label>${r.mode === 'cartons' ? 'Price per carton' : 'Price per piece'}</label><input type="number" value="${r.price}" min="0" step="0.01" onchange="pageReceipts.setP(${i}, this)">${r.mode === 'cartons' ? `<small>${r.qpc > 0 ? `${r.qpc} pieces/carton` : 'Selected item has no carton configuration'}</small>` : ''}</div>
                 <div class="form-group"><label>&nbsp;</label><button type="button" class="btn btn-danger btn-sm" onclick="pageReceipts.removeRow(${i})"><i class="fas fa-trash"></i></button></div>
             </div>`).join('');
 
         const content = `
             <form id="rc-form">
                 <div class="grid-2 gap-3">
-                    <div class="form-group"><label>Customer Name</label><input type="text" id="rc-cust" placeholder="Walk-in"></div>
-                    <div class="form-group"><label>Customer Phone</label><input type="tel" id="rc-phone" placeholder="+237..."></div>
+                    <div class="form-group"><label>Customer</label><input type="text" id="rc-cust" list="receipt-customers" value="${utils.escapeHtml(this.receiptDraft.customerName || '')}" placeholder="Type or choose customer" onchange="pageReceipts.selectCustomer(this)"><datalist id="receipt-customers">${(this.customers||[]).map(c=>`<option value="${utils.escapeHtml(c.name)}" data-phone="${utils.escapeHtml(c.phone||'')}">${utils.escapeHtml(c.phone||'')}</option>`).join('')}</datalist></div>
+                    <div class="form-group"><label>Customer Phone</label><input type="tel" id="rc-phone" value="${utils.escapeHtml(this.receiptDraft.customerPhone || '')}" placeholder="+237..."></div>
                 </div>
-                <div class="form-group"><label>Store Location *</label><select id="rc-store" required>${(this.stores || []).map(s => `<option value="${s._id}">${utils.escapeHtml(s.name)} (${utils.escapeHtml(s.code)})</option>`).join('')}</select></div>
+                <div class="form-group"><label>Store Location *</label><select id="rc-store" required>${(this.stores || []).map(s => `<option value="${s._id}" ${String(this.receiptDraft.storeId) === String(s._id) ? 'selected' : ''}>${utils.escapeHtml(s.name)} (${utils.escapeHtml(s.code)})</option>`).join('')}</select></div>
                 <h4 class="mb-2">Items</h4>
                 <div id="rc-rows">${rowsHtml}</div>
                 <button type="button" class="btn btn-secondary btn-sm mb-3" onclick="pageReceipts.addRow()">+ Add Item</button>
                 <div class="form-group"><label>Payment Method *</label>
                     <select id="rc-method" required>
                         <option value="cash">Cash</option><option value="card">Card</option>
-                        <option value="mobile_money">Mobile Money</option><option value="bank_transfer">Bank Transfer</option>
+                        <option value="mobile_money">Mobile Money</option><option value="bank_transfer">Bank Transfer</option><option value="credit">Credit — customer pays later</option>
                     </select>
                 </div>
-                <p class="text-lg"><strong>Total:</strong> <span id="rc-total" class="text-primary">${ui.formatCurrency(this.total())}</span></p>
+                <div class="form-group"><label>Tax code</label><input id="rc-tax-code" list="receipt-tax-codes" placeholder="Optional, e.g. VAT"><datalist id="receipt-tax-codes">${(this.taxRates||[]).map(rate=>`<option value="${utils.escapeHtml(rate.code)}">${utils.escapeHtml(rate.name)} — ${rate.rate}%</option>`).join('')||'<option value="VAT">Standard VAT if configured</option>'}</datalist></div>
+                <datalist id="receipt-items">${this.items.map(it => `<option value="${utils.escapeHtml(it.name)}" data-id="${it._id}" data-price="${it.sellingPrice || it.unitCost}" data-qpc="${it.quantityPerCarton || ''}">${utils.escapeHtml(it.itemCode)}</option>`).join('')}</datalist>
+                <p class="text-lg"><strong>Total:</strong> <span id="rc-total" class="text-primary">${ui.formatCurrency(this.total())}</span></p><div class="flex justify-between mt-3"><button type="button" class="btn btn-secondary" onclick="pageReceipts.closeComposer()">Cancel</button><button type="button" class="btn btn-primary" onclick="pageReceipts.doCreate()"><i class="fas fa-receipt"></i> Create Receipt</button></div>
             </form>`;
-        const footer = `
-            <button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>
-            <button class="btn btn-primary" onclick="pageReceipts.doCreate()"><i class="fas fa-receipt"></i> Create Receipt</button>`;
-        ui.showModal('New Receipt', content, footer);
+        const composer=document.getElementById('receipt-composer'); composer.innerHTML=`<div class="card" style="max-width:1100px;margin:0 auto;border:2px solid var(--primary-color)"><div class="card-header"><h3><i class="fas fa-file-invoice"></i> New Receipt</h3><span class="text-secondary">Receipt actions</span></div><div class="card-body">${content}</div></div>`; composer.classList.remove('hidden');
+        const method = document.getElementById('rc-method'); if (method) method.value = this.receiptDraft.paymentMethod || 'cash';
+        const tax = document.getElementById('rc-tax-code'); if (tax) tax.value = this.receiptDraft.taxCode || '';
+        composer.scrollIntoView({behavior:'smooth',block:'start'});
     }
+    closeComposer(){const composer=document.getElementById('receipt-composer');if(composer){composer.innerHTML='';composer.classList.add('hidden');}}
 
     total() { return this.rows.reduce((s, r) => s + (r.qty * r.price), 0); }
-    addRow() { this.rows.push({ itemId: '', qty: 1, price: 0 }); this.renderCreateModal(); }
-    removeRow(i) { this.rows.splice(i, 1); if (!this.rows.length) this.rows.push({ itemId: '', qty: 1, price: 0 }); this.renderCreateModal(); }
-    setItem(i, sel) { const o = sel.options[sel.selectedIndex]; this.rows[i].itemId = sel.value; this.rows[i].price = parseFloat(o.dataset.price) || 0; this.renderCreateModal(); }
+    captureReceiptDraft() {
+        this.receiptDraft = {
+            customerName: document.getElementById('rc-cust')?.value || this.receiptDraft.customerName || '',
+            customerPhone: document.getElementById('rc-phone')?.value || this.receiptDraft.customerPhone || '',
+            paymentMethod: document.getElementById('rc-method')?.value || this.receiptDraft.paymentMethod || 'cash',
+            taxCode: document.getElementById('rc-tax-code')?.value || this.receiptDraft.taxCode || '',
+            storeId: document.getElementById('rc-store')?.value || this.receiptDraft.storeId || this.stores?.[0]?._id || ''
+        };
+    }
+    addRow() { this.captureReceiptDraft(); this.rows.push({ itemId: '', qty: 1, price: 0, mode: 'pieces', qpc: 0 }); this.renderCreateModal(); }
+    removeRow(i) { this.captureReceiptDraft(); this.rows.splice(i, 1); if (!this.rows.length) this.rows.push({ itemId: '', qty: 1, price: 0, mode: 'pieces', qpc: 0 }); this.renderCreateModal(); }
+    setItem(i, sel) { const o = sel.options[sel.selectedIndex]; this.rows[i].itemId = sel.value; this.rows[i].qpc = parseFloat(o.dataset.qpc) || 0; const piecePrice=parseFloat(o.dataset.price)||0; this.rows[i].price=this.rows[i].mode==='cartons'&&this.rows[i].qpc>0?piecePrice*this.rows[i].qpc:piecePrice; this.renderCreateModal(); }
+    setItemSearch(i, input) { this.captureReceiptDraft(); const option=[...(document.getElementById('receipt-items')?.options||[])].find(item=>item.value.toLowerCase()===input.value.toLowerCase()); if(!option){this.rows[i].itemId='';return;} this.rows[i].itemId=option.dataset.id; this.rows[i].qpc=parseFloat(option.dataset.qpc)||0; const piecePrice=parseFloat(option.dataset.price)||0; this.rows[i].price=this.rows[i].mode==='cartons'&&this.rows[i].qpc>0?piecePrice*this.rows[i].qpc:piecePrice; this.renderCreateModal(); }
+    selectCustomer(input) { this.receiptDraft.customerName = input.value || ''; const option=[...(document.getElementById('receipt-customers')?.options||[])].find(item=>item.value===input.value); if(option) { this.receiptDraft.customerPhone = option.dataset.phone || ''; document.getElementById('rc-phone').value=this.receiptDraft.customerPhone; } }
+    setMode(i, select) { this.captureReceiptDraft(); const row=this.rows[i]; const old=row.mode; const qpc=Number(row.qpc||0); if(qpc>0&&old!==select.value&&row.price>0) row.price=select.value==='cartons'?row.price*qpc:row.price/qpc; row.mode = select.value; this.renderCreateModal(); }
     setQty(i, inp) { this.rows[i].qty = parseFloat(inp.value) || 1; document.getElementById('rc-total').textContent = ui.formatCurrency(this.total()); }
     setP(i, inp) { this.rows[i].price = parseFloat(inp.value) || 0; document.getElementById('rc-total').textContent = ui.formatCurrency(this.total()); }
 
     async doCreate() {
         const store = document.getElementById('rc-store')?.value?.trim();
         if (!store) { ui.showToast('warning', 'Validation', 'Store location required'); return; }
-        const items = this.rows.filter(r => r.itemId && r.qty > 0).map(r => ({ inventoryItem: r.itemId, quantity: r.qty, unitPrice: r.price }));
+        const items = [];
+        for (const row of this.rows) {
+            if (!row.itemId || !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0 || !Number.isFinite(Number(row.price)) || Number(row.price) <= 0) { ui.showToast('warning', 'Validation', 'Complete every receipt item with a positive quantity and price'); return; }
+            if (row.mode === 'cartons' && (!Number.isFinite(Number(row.qpc)) || Number(row.qpc) <= 0)) { ui.showToast('warning', 'Carton configuration missing', 'This inventory item has no pieces-per-carton value'); return; }
+            items.push({ inventoryItem: row.itemId, quantity: row.mode === 'cartons' ? Number(row.qty) * Number(row.qpc) : Number(row.qty), unitPrice: row.mode === 'cartons' ? Number(row.price) / Number(row.qpc) : Number(row.price), ...(row.mode === 'cartons' ? { cartons: Number(row.qty), quantityPerCarton: Number(row.qpc), cartonPrice: Number(row.price) } : {}) });
+        }
         if (!items.length) { ui.showToast('warning', 'Validation', 'Add at least one item'); return; }
         try {
             await receiptsApi.create({
@@ -110,9 +139,10 @@
                 paymentMethod: document.getElementById('rc-method').value,
                 storeId: store,
                 storeLocation: document.getElementById('rc-store').selectedOptions[0]?.textContent || '',
+                taxCode: document.getElementById('rc-tax-code').value.trim().toUpperCase(),
                 customer: { name: document.getElementById('rc-cust').value || 'Walk-in Customer', phone: document.getElementById('rc-phone').value }
             });
-            ui.closeModal(); ui.showToast('success', 'Created', 'Receipt created'); this.load();
+            this.closeComposer(); ui.showToast('success', 'Created', 'Receipt created'); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
 
@@ -157,6 +187,11 @@
             ui.showToast(res.success ? 'success' : 'warning', 'WhatsApp', res.message || 'Sent');
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
+    view(index) {
+        const r = this.receipts[index]; if (!r) return;
+        const rows = (r.items || []).map(i => `<tr><td>${utils.escapeHtml(i.itemName || i.itemCode || '')}</td><td>${i.quantity} ${utils.escapeHtml(i.unit || '')}</td><td>${ui.formatCurrency(i.unitPrice)}</td><td>${ui.formatCurrency(i.totalPrice)}</td></tr>`).join('');
+        ui.showModal(`Receipt ${utils.escapeHtml(r.receiptId || '')}`, `<p><strong>Customer:</strong> ${utils.escapeHtml(r.customer?.name || 'Walk-in')} ${r.customer?.phone ? `· ${utils.escapeHtml(r.customer.phone)}` : ''}</p><p><strong>Status:</strong> ${r.status} · <strong>Payment:</strong> ${r.paymentStatus}</p><div class="table-container"><table><thead><tr><th>Item</th><th>Quantity</th><th>Unit price</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table></div><p class="text-right font-bold mt-2">Total: ${ui.formatCurrency(r.totalAmount)}</p>`, `<button class="btn btn-secondary" onclick="ui.closeModal()">Close</button>${r.status === 'draft' && r.paymentStatus === 'pending' ? `<button class="btn btn-primary" onclick="ui.closeModal();pageReceipts.edit(${index})">Edit draft</button>` : ''}`);
+    }
 
     confirmPay(index) {
         const r = this.receipts[index];
@@ -164,6 +199,16 @@
             try { await receiptsApi.confirmPayment(r.id || r._id, { notes: 'Confirmed' }); ui.showToast('success', 'Confirmed', 'Payment confirmed'); this.load(); }
             catch (err) { ui.showToast('error', 'Error', err.message); }
         });
+    }
+    edit(index) {
+        const receipt = this.receipts[index];
+        if (!receipt || ['cancelled', 'refunded'].includes(receipt.status)) return;
+        const content = `<p class="text-secondary">Only customer and payment details can be changed on an existing draft. Item and stock changes require cancelling this draft and creating a new receipt.</p><div class="form-group"><label>Customer name</label><input id="edit-rc-cust" value="${utils.escapeHtml(receipt.customer?.name || '')}"></div><div class="form-group"><label>Customer phone</label><input id="edit-rc-phone" value="${utils.escapeHtml(receipt.customer?.phone || '')}"></div><div class="form-group"><label>Payment method</label><select id="edit-rc-method">${['cash','card','mobile_money','bank_transfer','credit','mixed'].map(method => `<option value="${method}" ${receipt.paymentMethod === method ? 'selected' : ''}>${method.replace('_',' ')}</option>`).join('')}</select></div>`;
+        ui.showModal('Edit draft receipt', content, `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageReceipts.saveEdit('${receipt.id || receipt._id}')">Save changes</button>`);
+    }
+    async saveEdit(id) {
+        try { const result = await receiptsApi.update(id, { customer: { name: document.getElementById('edit-rc-cust').value, phone: document.getElementById('edit-rc-phone').value }, paymentMethod: document.getElementById('edit-rc-method').value }); ui.closeModal(); ui.showToast(result.pendingApproval ? 'info' : 'success', result.pendingApproval ? 'Approval requested' : 'Receipt updated', result.message || 'Receipt changes saved'); await this.load(); }
+        catch (err) { ui.showToast('error', 'Could not edit receipt', err.message); }
     }
 }
 const pageReceipts = new ReceiptsPage();

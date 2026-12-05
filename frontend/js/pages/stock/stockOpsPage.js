@@ -1,19 +1,22 @@
 ﻿class StockOpsPage {
     constructor() { this.items = []; }
+    canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager') || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true); }
     async render(container) {
+        const canOperate = this.canOperateStock();
         container.innerHTML = `
-            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-file-import"></i> Enter: Pending Purchase Records</h3></div><div class="card-body"><div id="pre-record-table">${ui.loader()}</div></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-file-import"></i> Pending Purchase Records</h3></div><div class="card-body">${canOperate ? `<div id="pre-record-table">${ui.loader()}</div>` : '<p class="text-secondary">Stock Personnel can view inventory. Main Stock Personnel, designated by the Employer, confirm purchases and enter stock.</p>'}</div></div>
             <div class="card mb-4">
                 <div class="card-header">
                     <h3><i class="fas fa-boxes"></i> Stock Operations</h3>
-                    ${(auth.user.role === 'employer' || auth.user.activeRoles?.some(r=>['stock','manager'].includes(r))) ? '<button class="btn btn-primary" onclick="pageStockOps.showCreate()"><i class="fas fa-plus"></i> Add Item</button>' : ''}
+                    ${canOperate ? '<button class="btn btn-primary" onclick="pageStockOps.showCreate()"><i class="fas fa-plus"></i> Add Item</button>' : ''}
                 </div>
                 <div class="card-body">
+                    <p class="text-secondary">${canOperate ? 'Main Stock Personnel can enter stock and manage their assigned warehouse operations.' : 'Ordinary Stock Personnel receive stock only through approved transfer requests into their assigned warehouse.'}</p>
                     <div class="search-bar mb-3"><i class="fas fa-search"></i><input type="search" placeholder="Search..." oninput="pageStockOps.search(this.value)"></div>
                     <div id="stock-table">${ui.loader()}</div>
                 </div>
             </div>`;
-        await Promise.all([this.load(), this.loadPreRecords()]);
+        await Promise.all([this.load(), canOperate ? this.loadPreRecords() : Promise.resolve()]);
     }
     async loadPreRecords() {
         try {
@@ -21,7 +24,7 @@
             this.preRecords = res.preRecords || [];
             const el = document.getElementById('pre-record-table');
             if (!this.preRecords.length) { el.innerHTML = ui.emptyState('No purchases waiting to be entered', 'fa-check-circle'); return; }
-            el.innerHTML = this.preRecords.map((p, i) => `<div class="p-3 mb-2 rounded" style="background:var(--bg-primary)"><div class="flex justify-between items-center"><div><strong>${p.preRecordId}</strong> · ${p.buyerName || 'Buyer'} · ${p.warehouse?.name || ''}</div><button class="btn btn-primary btn-sm" onclick="pageStockOps.confirmPreRecord(${i})">Confirm and enter stock</button></div><div class="mt-2">${(p.items || []).map(it => `<span class="mr-2">${it.itemName} × ${it.quantity}</span>${it.imageUrl ? `<img src="${it.imageUrl}" alt="Product" style="width:42px;height:42px;object-fit:cover">` : ''}`).join('')}</div>${p.receiptImageUrl ? `<a href="${p.receiptImageUrl}" target="_blank" rel="noopener">View purchase receipt</a>` : ''}</div>`).join('');
+            el.innerHTML = this.preRecords.map((p, i) => `<div class="p-3 mb-2 rounded" style="background:var(--bg-primary)"><div class="flex justify-between items-center"><div><strong>${p.preRecordId}</strong> · ${p.buyerName || 'Buyer'} · ${p.warehouse?.name || ''}</div><div class="flex gap-1"><button class="btn btn-primary btn-sm" onclick="pageStockOps.confirmPreRecord(${i})">Confirm and enter stock</button><button class="btn btn-danger btn-sm" onclick="pageStockOps.rejectPreRecord(${i})">Reject</button></div></div><div class="mt-2">${(p.items || []).map(it => `<span class="mr-2">${it.itemName} × ${it.cartons ? `${it.cartons} carton(s) (${it.quantity} pieces)` : `${it.quantity} pieces`}</span>${it.imageUrl ? `<img src="${it.imageUrl}" alt="Product" style="width:42px;height:42px;object-fit:cover">` : ''}`).join('')}</div>${p.receiptImageUrl ? `<a href="${p.receiptImageUrl}" target="_blank" rel="noopener">View purchase receipt</a>` : ''}</div>`).join('');
         } catch (err) { const el = document.getElementById('pre-record-table'); if (el) el.innerHTML = ui.errorState(err.message); }
     }
     confirmPreRecord(i) {
@@ -44,9 +47,15 @@
             ui.closeModal(); ui.showToast('success', 'Entered', 'Purchase added to inventory'); this.loadPreRecords(); this.load();
         } catch (err) { ui.showToast('error', 'Cannot confirm', err.message); }
     }
+    rejectPreRecord(i) {
+        const p = this.preRecords?.[i]; if (!p) return;
+        const reason = prompt(`Reason for rejecting ${p.preRecordId}:`);
+        if (!reason?.trim()) return;
+        preRecordApi.reject(p._id, { reason: reason.trim() }).then(() => { ui.showToast('success', 'Rejected', 'Purchase rejected'); this.loadPreRecords(); }).catch(err => ui.showToast('error', 'Cannot reject', err.message));
+    }
     async load() {
         try {
-            const res = await inventoryApi.list({ limit: 100 });
+            const res = await inventoryApi.list({ limit: 100, operations: 'true' });
             this.items = res.items || [];
             this.renderTable();
         } catch (err) { document.getElementById('stock-table').innerHTML = ui.errorState(err.message); }
@@ -54,7 +63,7 @@
     search(q) {
         clearTimeout(this._t);
         this._t = setTimeout(async () => {
-            try { const res = await inventoryApi.list({ search: q, limit: 100 }); this.items = res.items || []; this.renderTable(); } catch {}
+                try { const res = await inventoryApi.list({ search: q, limit: 100, operations: 'true' }); this.items = res.items || []; this.renderTable(); } catch {}
         }, 300);
     }
     renderTable() {
@@ -66,7 +75,7 @@
             { key: 'quantity', label: 'Qty', format: (v, r) => `<span class="${v <= r.reorderPoint ? 'text-danger' : ''}">${v} ${r.unit}</span>` },
             { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
         ];
-        const actions = [{ icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageStockOps.showAdjust' }];
+        const actions = this.canOperateStock() ? [{ icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageStockOps.showAdjust' }] : [];
         c.innerHTML = ui.generateTable(headers, this.items, { actions });
     }
     async showCreate() {
@@ -91,8 +100,8 @@
                     <div class="form-group hidden" id="s-carton-count"><label>Quantity (cartons)</label><input type="number" id="s-cartons" min="0" step="0.01"></div>
                 </div>
                 <div class="grid-3 gap-3">
-                    <div class="form-group hidden" id="s-qpc-field"><label>Pieces per carton</label><input type="number" id="s-qpc" min="0.01" step="0.01"></div>
-                    <div class="form-group hidden" id="s-carton-price-field"><label>Purchase price per carton</label><input type="number" id="s-carton-price" min="0" step="0.01"></div>
+                    <div class="form-group" id="s-qpc-field"><label>Pieces per carton (optional)</label><input type="number" id="s-qpc" min="0.01" step="0.01"></div>
+                    <div class="form-group" id="s-carton-price-field"><label>Purchase price per carton (optional)</label><input type="number" id="s-carton-price" min="0" step="0.01"></div>
                     <div class="form-group"><label>Cost per piece</label><input type="number" id="s-cost" step="0.01"></div>
                     ${(auth.user.role === 'employer' || auth.user.activeRoles?.includes('manager')) ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="s-price" min="0" step="0.01"></div>' : ''}
                 </div>
@@ -103,8 +112,6 @@
             const cartons = event.target.value === 'cartons';
             document.getElementById('s-piece-qty').classList.toggle('hidden', cartons);
             document.getElementById('s-carton-count').classList.toggle('hidden', !cartons);
-            document.getElementById('s-qpc-field').classList.toggle('hidden', !cartons);
-            document.getElementById('s-carton-price-field').classList.toggle('hidden', !cartons);
             document.getElementById('s-cost').disabled = cartons;
         });
     }
@@ -122,8 +129,8 @@
                 unit: document.getElementById('s-unit').value.toLowerCase(),
                 quantity: document.getElementById('s-mode').value === 'pieces' ? parseFloat(document.getElementById('s-qty').value) : undefined,
                 cartons: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-cartons').value) : undefined,
-                quantityPerCarton: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-qpc').value) : undefined,
-                cartonPrice: document.getElementById('s-mode').value === 'cartons' ? parseFloat(document.getElementById('s-carton-price').value) : undefined,
+                quantityPerCarton: parseFloat(document.getElementById('s-qpc').value) || undefined,
+                cartonPrice: document.getElementById('s-carton-price').value === '' ? undefined : parseFloat(document.getElementById('s-carton-price').value),
                 unitCost: document.getElementById('s-mode').value === 'pieces' ? parseFloat(document.getElementById('s-cost').value) : undefined,
                 sellingPrice: parseFloat(document.getElementById('s-price')?.value) || 0,
                 images
@@ -142,9 +149,10 @@
     }
     async doAdjust(id) {
         try {
-            await inventoryApi.adjust(id, { adjustment: parseFloat(document.getElementById('a-q').value), reason: document.getElementById('a-r').value });
-            ui.closeModal(); ui.showToast('success', 'Adjusted', 'Stock updated'); this.load();
+            const result = await inventoryApi.adjust(id, { adjustment: parseFloat(document.getElementById('a-q').value), reason: document.getElementById('a-r').value });
+            ui.closeModal(); ui.showToast(result.pendingApproval ? 'info' : 'success', result.pendingApproval ? 'Pending approval' : 'Adjusted', result.message || (result.pendingApproval ? 'A manager or employer must approve this adjustment.' : 'Stock updated')); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
 }
 const pageStockOps = new StockOpsPage();
+window.pageStockOps = pageStockOps;

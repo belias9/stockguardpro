@@ -3,16 +3,17 @@ const Branch = require('../models/Branch');
 const Inventory = require('../models/Inventory');
 const User = require('../models/User');
 const auditHelper = require('../utils/auditHelper');
-const { nextSequence, alphaCode } = require('./sequenceService');
+const { nextNamedCode } = require('./sequenceService');
 
 async function listStores(req) {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
     const query = { company: req.user.company };
-    if (req.query.branchId) query.branch = req.query.branchId;
+    if (req.user.role === 'employer' && req.branch) query.branch = req.branch;
+    else if (req.query.branchId) query.branch = req.query.branchId;
     if (req.query.isActive !== undefined) query.isActive = req.query.isActive === 'true';
     const [stores, total] = await Promise.all([
-        Store.find(query).populate('branch', 'name code').populate('manager', 'firstName lastName').sort({ name: 1 }).skip((page - 1) * limit).limit(limit),
+        Store.find(query).populate('branch', 'name code').populate('manager', 'firstName lastName').sort({ name: 1, code: 1 }).skip((page - 1) * limit).limit(limit),
         Store.countDocuments(query)
     ]);
     return { stores, total, page, pages: Math.ceil(total / limit) };
@@ -26,7 +27,7 @@ async function createStore(req, data) {
         const manager = await User.findOne({ _id: data.managerId, company: req.user.company, isActive: true, role: 'employee', branch: branch._id, activeRoles: 'manager' });
         if (!manager) throw Object.assign(new Error('Manager must be active in this branch'), { status: 400 });
     }
-    const code = String(data.code || '').trim().toUpperCase() || `ST${alphaCode(await nextSequence(req.user.company, 'store'), 3)}`;
+    const code = String(data.code || '').trim().toUpperCase() || await nextNamedCode(Store, 'code', req.user.company, 'store', data.name, 'STR');
     if (await Store.exists({ company: req.user.company, code })) throw Object.assign(new Error(`Store code '${code}' already exists`), { status: 409 });
     const store = await Store.create({
         company: req.user.company, branch: branch._id, name: data.name, code,

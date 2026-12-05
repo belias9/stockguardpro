@@ -24,6 +24,8 @@ const deviceSchema = new mongoose.Schema({
         // null = company-wide device
         // set = branch-specific device
     },
+    attendanceBranches: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Branch' }],
+    isSharedAttendance: { type: Boolean, default: false, index: true },
 
     // ============ Identity ============
     name: {
@@ -47,6 +49,13 @@ const deviceSchema = new mongoose.Schema({
         },
         default: 'phone'
     },
+    manufacturer: { type: String, trim: true, maxlength: 100, default: '' },
+    model: { type: String, trim: true, maxlength: 100, default: '' },
+    connectionType: { type: String, enum: ['browser', 'api', 'sdk', 'driver', 'cloud', ''], default: '' },
+    supportedModalities: [{ type: String, enum: ['fingerprint', 'face', 'passkey'] }],
+    connectionStatus: { type: String, enum: ['not_configured', 'connected', 'offline', 'error'], default: 'not_configured' },
+    lastSynchronizedAt: { type: Date, default: null },
+    synchronizationStatus: { type: String, enum: ['not_started', 'synced', 'pending', 'error'], default: 'not_started' },
 
     // ============ Auth (API key for device requests) ============
     apiKey: {
@@ -196,8 +205,17 @@ deviceSchema.methods.toPublicJSON = function () {
         type: this.type,
         apiKeyPrefix: this.apiKeyPrefix,
         branch: this.branch,
+        attendanceBranches: this.attendanceBranches || [],
+        isSharedAttendance: !!this.isSharedAttendance,
         assignedTo: this.assignedTo,
         isActive: this.isActive,
+        manufacturer: this.manufacturer,
+        model: this.model,
+        connectionType: this.connectionType,
+        supportedModalities: this.supportedModalities || [],
+        connectionStatus: this.connectionStatus,
+        lastSynchronizedAt: this.lastSynchronizedAt,
+        synchronizationStatus: this.synchronizationStatus,
         lastSeenAt: this.lastSeenAt,
         registeredAt: this.registeredAt
     };

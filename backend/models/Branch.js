@@ -66,7 +66,10 @@ const branchSchema = new mongoose.Schema({
         openTime: { type: String, default: null },   // null = inherit company
         closeTime: { type: String, default: null },
         currency: { type: String, default: null },   // null = inherit company
-        receiptThreshold: { type: Number, default: null }
+        receiptThreshold: { type: Number, default: null },
+        // Additional branch-local overrides are kept here so operational
+        // settings never leak into another branch or alter company defaults.
+        overrides: { type: mongoose.Schema.Types.Mixed, default: {} }
     },
 
     // ============ Status ============

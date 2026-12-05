@@ -61,4 +61,12 @@ router.get('/sessions', authorizeFunction('manager'), async (req, res, next) => 
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+// POST /api/cashier/sessions/:id/confirm-handover — employer/manager confirms money received
+router.post('/sessions/:id/confirm-handover', authorizeFunction('manager'), [
+    body('receivedAmount').isFloat({ min: 0 }).withMessage('Valid amount received required')
+], validate, async (req, res, next) => {
+    try { res.json({ success: true, session: await cashierService.confirmHandover(req, req.params.id, req.body.receivedAmount, req.body.notes) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 module.exports = router;

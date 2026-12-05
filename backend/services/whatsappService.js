@@ -5,6 +5,7 @@
  */
 const crypto = require('crypto');
 const logger = require('../utils/logger');
+const { getPlatformName } = require('./platformBrandingService');
 
 // ============================================================
 // Config
@@ -37,6 +38,7 @@ async function sendMessage(to, message, templateName = null) {
         return { success: false, error: 'WhatsApp not configured' };
     }
 
+    if (!templateName && typeof message === 'string') message = message.replaceAll('StockGuardPro', await getPlatformName());
     const formattedPhone = formatPhone(to);
     if (!formattedPhone) {
         return { success: false, error: 'Invalid phone number' };

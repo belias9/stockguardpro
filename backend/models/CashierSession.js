@@ -6,6 +6,7 @@
 const mongoose = require('mongoose');
 
 const STATUS = ['open', 'closed'];
+const HANDOVER_STATUS = ['not_ready', 'pending', 'confirmed', 'disputed'];
 
 const cashierSessionSchema = new mongoose.Schema({
     // ============ Tenant ============
@@ -21,6 +22,16 @@ const cashierSessionSchema = new mongoose.Schema({
 
     // ============ Status ============
     status: { type: String, enum: STATUS, default: 'open', index: true },
+    // Cashier closes the session first; an employer/manager then confirms receipt of the money.
+    handoverStatus: { type: String, enum: HANDOVER_STATUS, default: 'not_ready', index: true },
+    handover: {
+        expectedAmount: { type: Number, default: 0, min: 0 },
+        receivedAmount: { type: Number, default: null, min: 0 },
+        confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        confirmedByName: { type: String, default: '' },
+        confirmedAt: { type: Date, default: null },
+        notes: { type: String, default: '' }
+    },
 
     // ============ Transactions ============
     transactions: [{
@@ -120,6 +131,19 @@ cashierSessionSchema.methods.close = function (notes = '') {
     this.status = 'closed';
     this.closedAt = new Date();
     this.notes = notes;
+    this.handoverStatus = 'pending';
+    this.handover.expectedAmount = this.totals.totalReceived || 0;
+};
+
+cashierSessionSchema.methods.confirmHandover = function (user, receivedAmount, notes = '') {
+    if (this.status !== 'closed') throw new Error('Close the cashier session before confirming the handover');
+    if (this.handoverStatus === 'confirmed') throw new Error('Cash handover already confirmed');
+    this.handover.receivedAmount = receivedAmount;
+    this.handover.confirmedBy = user._id;
+    this.handover.confirmedByName = `${user.firstName || ''} ${user.lastName || ''}`.trim();
+    this.handover.confirmedAt = new Date();
+    this.handover.notes = notes;
+    this.handoverStatus = 'confirmed';
 };
 
 // ============================================================
@@ -132,6 +156,7 @@ cashierSessionSchema.methods.toPublicJSON = function (viewerRole = 'cashier') {
         cashierName: this.cashierName,
         date: this.date,
         status: this.status,
+        handoverStatus: this.handoverStatus,
         openedAt: this.openedAt,
         closedAt: this.closedAt,
         notes: this.notes,
@@ -154,6 +179,7 @@ cashierSessionSchema.methods.toPublicJSON = function (viewerRole = 'cashier') {
 
     // Employer and manager see profit
     if (['employer', 'manager'].includes(viewerRole)) {
+        base.handover = this.handover;
         base.totals.totalCost = this.totals.totalCost;
         base.totals.totalProfit = this.totals.totalProfit;
         base.totals.profitMargin = this.totals.profitMargin;

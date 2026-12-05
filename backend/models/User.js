@@ -16,6 +16,7 @@ const EMPLOYEE_FUNCTIONS = [
     'cashier',
     'shop_buyer',
     'stock',
+    'main_stock',
     'sales',
     'accounting',
     'none'
@@ -72,6 +73,7 @@ const userSchema = new mongoose.Schema({
         required: [true, 'Phone is required'],
         trim: true
     },
+    preferredLanguage: { type: String, default: 'en', maxlength: 10, match: /^[a-z]{2,10}(-[a-z]{2,10})?$/i },
 
     // ============ Auth ============
     password: {
@@ -138,13 +140,26 @@ const userSchema = new mongoose.Schema({
         default: 0,
         min: [0, 'Base salary cannot be negative']
     },
+    // Company advances/debts that are automatically deducted from salary.
+    companyDebts: [{
+        title: { type: String, required: true, trim: true, maxlength: 160 },
+        reason: { type: String, default: '', maxlength: 500 },
+        originalAmount: { type: Number, required: true, min: 0 },
+        remainingAmount: { type: Number, required: true, min: 0 },
+        monthlyDeduction: { type: Number, required: true, min: 0 },
+        createdAt: { type: Date, default: Date.now },
+        createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        status: { type: String, enum: ['active', 'paid', 'disputed'], default: 'active' },
+        disputeReason: { type: String, default: '' },
+        disputedAt: { type: Date, default: null }
+    }],
 
     // âœ… ADD THIS:
     isMainStock: {
         type: Boolean,
         default: false
-        // Employer marks one stock employee per warehouse as "main"
-        // Main stock sees cost prices and can dispatch; assistants don't
+        // Employer marks one or more stock employees as main stock personnel.
+        // Main stock sees cost prices and can dispatch; assistants don't.
     },
 
     // ============ Biometrics ============
@@ -169,6 +184,8 @@ const userSchema = new mongoose.Schema({
     passkeys: [{
         credentialId: { type: String, required: true },
         publicKey: { type: String, required: true, select: false },
+        attendanceDevice: { type: mongoose.Schema.Types.ObjectId, ref: 'Device', default: null },
+        enrollmentMode: { type: String, enum: ['personal', 'shared_phone'], default: 'personal' },
         counter: { type: Number, default: 0 },
         transports: [{ type: String }],
         deviceType: { type: String, default: 'unknown' },
@@ -177,7 +194,7 @@ const userSchema = new mongoose.Schema({
         lastUsedAt: { type: Date, default: null }
     }],
     passkeyChallenge: { type: String, select: false },
-    passkeyChallengePurpose: { type: String, enum: ['register', 'clock_in', 'clock_out', 'policy_ack', null], default: null, select: false },
+    passkeyChallengePurpose: { type: String, enum: ['register', 'clock_in', 'clock_out', 'policy_ack', 'shared_register', 'kiosk_clock_in', 'kiosk_clock_out', null], default: null, select: false },
     passkeyChallengeContext: { type: String, default: null, select: false },
     passkeyChallengeExpiresAt: { type: Date, select: false },
 
@@ -463,6 +480,7 @@ userSchema.methods.toPublicJSON = function () {
         fullName: `${this.firstName} ${this.lastName}`,
         email: this.email,
         phone: this.phone,
+        preferredLanguage: this.preferredLanguage || 'en',
         role: this.role,
         roles: this.roles,
         activeRoles: this.activeRoles,
@@ -477,6 +495,7 @@ userSchema.methods.toPublicJSON = function () {
         lastLogin: this.lastLogin,
         avatar: this.avatar,
         baseSalary: this.baseSalary,
+        companyDebts: this.companyDebts || [],
         isMainStock: this.isMainStock,
         createdAt: this.createdAt
     };

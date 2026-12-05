@@ -39,6 +39,11 @@ router.post('/', authorizeTask('receipts.create', 'sales', 'manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.put('/:id', authorizeFunction('sales', 'manager'), async (req, res, next) => {
+    try { res.json({ success: true, receipt: await receiptService.updateReceipt(req, req.params.id, req.body) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.get('/price-approvals', authorizeFunction('manager'), async (req, res, next) => {
     try { res.json({ success: true, ...(await receiptService.listPriceApprovals(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
@@ -119,9 +124,10 @@ router.get('/:id/print', protect, async (req, res, next) => {
         const html = `<!DOCTYPE html><html lang="${language}"><head><title>${escapeHtml(receipt.receiptId)}</title>
         <style>
             body{font-family:Arial,sans-serif;max-width:480px;margin:20px auto;padding:20px;font-size:12px;color:#222}
-            .header{text-align:center;border-bottom:2px solid #000;padding-bottom:12px;margin-bottom:12px}
-            .logo{max-width:90px;margin-bottom:8px}
-            .company-name{font-size:20px;font-weight:bold;margin:5px 0}
+            .header{display:flex;align-items:center;text-align:left;border-bottom:2px solid #000;padding-bottom:12px;margin-bottom:12px;gap:16px}
+            .logo{display:block;width:90px;max-height:90px;object-fit:contain;flex:0 0 90px}
+            .company-details{flex:1;min-width:0}
+            .company-name{font-size:20px;font-weight:bold;margin:0 0 5px}
             .company-info{font-size:11px;color:#555;margin:2px 0}
             .meta{margin:12px 0;font-size:11px}
             .meta-row{display:flex;justify-content:space-between;margin:3px 0}
@@ -140,9 +146,11 @@ router.get('/:id/print', protect, async (req, res, next) => {
         ${tpl.headerText ? `<p style="text-align:center;margin-bottom:8px">${escapeHtml(tpl.headerText)}</p>` : ''}
         <div class="header">
             ${safeLogo ? `<img src="${safeLogo}" class="logo" alt="Logo"/>` : ''}
-            <div class="company-name">${escapeHtml(company.name)}</div>
-            <div class="company-info">${escapeHtml(company.address?.street)} ${escapeHtml(company.address?.city)}</div>
-            <div class="company-info">${escapeHtml(company.phone)} | ${escapeHtml(company.email)}</div>
+            <div class="company-details">
+                <div class="company-name">${escapeHtml(company.name)}</div>
+                <div class="company-info">${escapeHtml(company.address?.street)} ${escapeHtml(company.address?.city)}</div>
+                <div class="company-info">${escapeHtml(company.phone)} | ${escapeHtml(company.email)}</div>
+            </div>
         </div>
         
         <div class="meta">
@@ -158,7 +166,7 @@ router.get('/:id/print', protect, async (req, res, next) => {
                 ${receipt.items.map(item => `
                     <tr>
                         <td>${escapeHtml(item.itemName)}<br><small style="color:#888">${escapeHtml(item.itemCode)}</small></td>
-                        <td style="text-align:center">${escapeHtml(item.quantity)} ${escapeHtml(item.unit || '')}</td>
+                        <td style="text-align:center">${item.cartons ? `${escapeHtml(item.cartons)} carton(s) × ${escapeHtml(item.quantityPerCarton || '')}<br><small>${escapeHtml(item.quantity)} ${escapeHtml(item.unit || '')}</small>` : `${escapeHtml(item.quantity)} ${escapeHtml(item.unit || '')}`}</td>
                         <td style="text-align:right">${(item.unitPrice || 0).toLocaleString()}</td>
                         <td style="text-align:right">${(item.totalPrice || 0).toLocaleString()}</td>
                     </tr>

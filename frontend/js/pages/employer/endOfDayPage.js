@@ -75,6 +75,7 @@
                     { label: 'Complaints', value: o.communication.pendingComplaints }
                 ])}
             </div>
+            <div class="card mt-4"><div class="card-header"><h3><i class="fas fa-chart-pie"></i> End-of-day indicators</h3></div><div class="card-body"><div class="grid-2 gap-3">${this.bar('Attendance rate', o.attendance.attendanceRate, 100, '%')}${this.bar('Sales', sales.totalSold, Math.max(1, sales.totalSold), '')}${this.bar('Profit margin', sales.profitMargin, 100, '%')}${this.bar('Low-stock pressure', o.inventory.totalItems ? o.inventory.lowStock / o.inventory.totalItems * 100 : 0, 100, '%')}</div>${this.pie('Attendance mix',[['Present',o.attendance.presentToday],['Absent',o.attendance.absentToday]])}</div></div>
             <div class="mt-4 flex gap-2">
                 <button class="btn btn-primary" onclick="pageEndOfDay.downloadFull()">
                     <i class="fas fa-download"></i> Download Full Report
@@ -86,6 +87,9 @@
             </div>`;
         this.renderSavedReports();
     }
+
+    bar(label, value, max, suffix) { const pct=Math.min(100,Math.max(0,Number(value||0)/Math.max(1,Number(max||1))*100)); return `<div><div class="flex justify-between"><span>${label}</span><strong>${Number(value||0).toFixed(1)}${suffix}</strong></div><div style="height:10px;background:#e8edf5;border-radius:8px;overflow:hidden;margin-top:6px"><div style="height:100%;width:${pct}%;background:#7b3fc6"></div></div></div>`; }
+    pie(title, values) { const colors=['#159447','#d63b3b']; const total=values.reduce((s,x)=>s+Number(x[1]||0),0); let cursor=0; const stops=values.map((x,i)=>{const start=cursor/Math.max(1,total)*360;cursor+=Number(x[1]||0);return `${colors[i%colors.length]} ${start}deg ${cursor/Math.max(1,total)*360}deg`;}).join(','); return `<div class="mt-3"><strong>${title}</strong><div style="display:flex;align-items:center;gap:16px;margin-top:8px"><div style="width:120px;height:120px;border-radius:50%;background:conic-gradient(${stops||'#e8edf5 0 360deg'});box-shadow:inset 0 0 0 30px #fff"></div><div>${values.map((x,i)=>`<div style="color:${colors[i%colors.length]}">● <span style="color:inherit">${x[0]}: ${Number(x[1]||0)}</span></div>`).join('')}</div></div></div>`; }
 
     renderSavedReports() {
         const existing = document.getElementById('saved-eod-reports');

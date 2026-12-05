@@ -90,7 +90,7 @@ inventoryAuditSchema.pre('validate', function (next) {
                     String(date.getMonth() + 1).padStart(2, '0') +
                     String(date.getDate()).padStart(2, '0');
         const rand = Math.floor(1000 + Math.random() * 9000);
-        this.auditId = `IA-${ymd}-${rand}`;
+        this.auditId = `AUD${ymd}${rand}`;
     }
     this.updatedAt = Date.now();
     next();
@@ -156,6 +156,7 @@ inventoryAuditSchema.methods.cancel = function () {
 inventoryAuditSchema.methods.toPublicJSON = function (viewerRole = 'stock') {
     const base = {
         id: this._id,
+        _id: this._id,
         auditId: this.auditId,
         status: this.status,
         startedBy: this.startedBy,

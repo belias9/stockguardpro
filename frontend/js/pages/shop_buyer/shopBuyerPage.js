@@ -1,11 +1,11 @@
 ﻿class ShopBuyerPage {
-    constructor() { this.preRecords = []; }
+    constructor() { this.preRecords = []; this.viewDate = new Date().toISOString().slice(0, 10); }
     async render(container) {
         container.innerHTML = `
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-shopping-cart"></i> My Purchases</h3>
-                    <button class="btn btn-primary" onclick="pageShopBuyer.showCreate()"><i class="fas fa-plus"></i> Record Purchase</button>
+                    <div class="flex gap-2"><button class="btn btn-secondary" onclick="pageShopBuyer.changeDate(-1)">‹</button><input id="purchase-view-date" type="date" value="${this.viewDate}" onchange="pageShopBuyer.setDate(this.value)"><button class="btn btn-secondary" onclick="pageShopBuyer.changeDate(1)">›</button><button class="btn btn-primary" onclick="pageShopBuyer.showCreate()"><i class="fas fa-plus"></i> Record Purchase</button></div>
                 </div>
                 <div class="card-body"><div id="sb-table">${ui.loader()}</div></div>
             </div>`;
@@ -13,7 +13,7 @@
     }
     async load() {
         try {
-            const res = await preRecordApi.list({ limit: 100 });
+            const res = await preRecordApi.list({ limit: 100, startDate: `${this.viewDate}T00:00:00`, endDate: `${this.viewDate}T23:59:59.999` });
             this.preRecords = res.preRecords || [];
             const c = document.getElementById('sb-table');
             if (!this.preRecords.length) { c.innerHTML = ui.emptyState('No purchases yet', 'fa-shopping-cart'); return; }
@@ -22,11 +22,14 @@
                 { key: 'totalItems', label: 'Items' },
                 { key: 'totalCost', label: 'Cost', format: v => ui.formatCurrency(v) },
                 { key: 'status', label: 'Status', format: v => ui.statusBadge(v) },
-                { key: 'purchaseDate', label: 'Date', format: v => ui.formatDate(v) }
+                { key: 'purchaseDate', label: 'Date', format: v => ui.formatDate(v) },
+                { key: 'receiptImageUrl', label: 'Purchase receipt', format: (v, row) => v ? `<a href="${utils.escapeHtml(v)}" target="_blank" rel="noopener"><img src="${utils.escapeHtml(v)}" alt="Purchase receipt" style="max-width:90px;max-height:70px;object-fit:contain;border-radius:4px"></a>` : 'Missing' }
             ];
-            c.innerHTML = ui.generateTable(headers, this.preRecords, {});
+            c.innerHTML = ui.generateTable(headers, this.preRecords, { actions: [{ icon: 'fa-times', title: 'Cancel pending purchase', class: 'text-danger', condition: r => r.status === 'pending', handler: 'pageShopBuyer.cancel' }] });
         } catch (err) { document.getElementById('sb-table').innerHTML = ui.errorState(err.message); }
     }
+    setDate(value) { if (!value) return; this.viewDate = value; this.load(); }
+    changeDate(offset) { const date = new Date(`${this.viewDate}T12:00:00`); date.setDate(date.getDate() + offset); this.setDate(date.toISOString().slice(0, 10)); }
     async showCreate() {
         const whRes = auth.user.role === 'employer' ? await warehousesApi.list({}) : await preRecordApi.options();
         const whs = whRes.warehouses || [];
@@ -93,6 +96,14 @@
             await preRecordApi.create({ warehouseId: document.getElementById('sb-wh').value, items, receiptImageUrl, supplier: { name: document.getElementById('sb-supp').value } });
             ui.closeModal(); ui.showToast('success', 'Created', 'Purchase recorded'); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
+    }
+    cancel(index) {
+        const record = this.preRecords[index];
+        if (!record || record.status !== 'pending') return;
+        ui.confirm('Cancel purchase', `Cancel ${record.preRecordId}?`, async () => {
+            try { await preRecordApi.cancel(record._id); ui.showToast('success', 'Cancelled', 'The pending purchase was cancelled'); await this.load(); }
+            catch (err) { ui.showToast('error', 'Could not cancel', err.message); }
+        });
     }
 }
 const pageShopBuyer = new ShopBuyerPage();

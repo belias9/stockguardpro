@@ -29,7 +29,7 @@
 
 ### JWT
 - Access token: 7 days, in `Authorization: Bearer` header
-- Refresh token: 30 days, httpOnly cookie (recommended for prod)
+- Refresh token: 30 days, HttpOnly/SameSite cookie; rotation and server-side revocation are enforced
 - Signed with `JWT_SECRET` (32+ chars)
 - Contains: `userId`, `companyId`, `role`, `activeRoles`, `branch`
 - **Never contains:** password, PII, sensitive data

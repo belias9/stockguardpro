@@ -40,12 +40,16 @@ const receiptSchema = new mongoose.Schema({
         itemCode: { type: String, required: true },
         itemName: { type: String, required: true },
         quantity: { type: Number, required: true, min: 1 },
+        cartons: { type: Number, default: null, min: 0.01 },
+        quantityPerCarton: { type: Number, default: null, min: 0.01 },
+        cartonPrice: { type: Number, default: null, min: 0 },
         unit: { type: String, required: true },
         unitPrice: { type: Number, required: true, min: 0 },
         unitCost: { type: Number, required: true, min: 0 },  // hidden from non-privileged
         totalPrice: { type: Number, required: true, min: 0 },
         discount: { type: Number, default: 0, min: 0 },
         tax: { type: Number, default: 0, min: 0 },
+        taxCode: { type: String, trim: true, uppercase: true, default: '' },
         // Origin tracking
         originWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
         originWarehouseName: { type: String, default: '' },
@@ -89,6 +93,12 @@ const receiptSchema = new mongoose.Schema({
         disputedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
         disputedAt: { type: Date, default: null },
         disputeReason: { type: String, default: null }
+    },
+    requiresCashierReconfirmation: { type: Boolean, default: false, index: true },
+    previousConfirmation: {
+        confirmedByName: { type: String, default: null },
+        confirmedAt: { type: Date, default: null },
+        notes: { type: String, default: '' }
     },
 
     // ============ Customer ============
@@ -178,7 +188,7 @@ receiptSchema.pre('validate', function (next) {
     if (!this.receiptId) {
         // The route/service assigns a company-scoped sequential ID before save.
         // Keep validation permissive for legacy imports.
-        this.receiptId = `RCP-${Date.now()}`;
+        this.receiptId = `RCP${String(Date.now()).slice(-6)}`;
     }
 
     // Calculate totals
@@ -193,7 +203,7 @@ receiptSchema.pre('validate', function (next) {
     const payload = {
         receiptId: this.receiptId,
         store: this.store,
-        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, price: i.unitPrice, warehouse: i.originWarehouse, store: i.originStore, locationType: i.originLocationType })),
+        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, cartons: i.cartons, quantityPerCarton: i.quantityPerCarton, cartonPrice: i.cartonPrice, price: i.unitPrice, warehouse: i.originWarehouse, store: i.originStore, locationType: i.originLocationType })),
         totalAmount: this.totalAmount,
         soldBy: this.soldBy,
         createdAt: this.createdAt
@@ -266,6 +276,9 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
             itemCode: i.itemCode,
             itemName: i.itemName,
             quantity: i.quantity,
+            cartons: i.cartons,
+            quantityPerCarton: i.quantityPerCarton,
+            cartonPrice: i.cartonPrice,
             unit: i.unit,
             unitPrice: i.unitPrice,
             totalPrice: i.totalPrice,
@@ -277,7 +290,13 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
             confirmedAt: this.cashierConfirmation.confirmedAt,
             confirmedByName: this.cashierConfirmation.confirmedByName,
             disputedAt: this.cashierConfirmation.disputedAt
-        }
+        },
+        requiresCashierReconfirmation: !!this.requiresCashierReconfirmation,
+        previousConfirmation: this.previousConfirmation?.confirmedByName ? {
+            confirmedByName: this.previousConfirmation.confirmedByName,
+            confirmedAt: this.previousConfirmation.confirmedAt,
+            notes: this.previousConfirmation.notes
+        } : null
     };
 
     // Privileged roles see cost, profit, origin warehouse

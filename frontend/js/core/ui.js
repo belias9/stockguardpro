@@ -109,7 +109,7 @@ class UIManager {
         rows.forEach((row, i) => {
             html += '<tr>';
             headers.forEach(h => {
-                const v = h.format ? h.format(row[h.key], row) : (row[h.key] ?? '-');
+                const v = h.format ? h.format(row[h.key], row, i) : (row[h.key] ?? '-');
                 html += `<td>${v}</td>`;
             });
             if (actions.length > 0) {
@@ -132,7 +132,7 @@ class UIManager {
                 ${section.items.map(item => `
                     <a href="#${item.page}" class="nav-link" data-page="${item.page}">
                         <i class="fas ${item.icon}"></i>
-                        <span>${item.label}</span>
+                        <span>${item.label}<span class="badge nav-notification-badge hidden" style="display:inline-flex;align-items:center;justify-content:center;min-width:1.2rem;height:1.2rem;margin-left:.45rem;padding:0 .25rem;border-radius:999px;background:#ef4444;color:#fff;font-size:.7rem;font-weight:700;line-height:1" data-notification-page="${item.page}"></span></span>
                     </a>
                 `).join('')}
             </div>

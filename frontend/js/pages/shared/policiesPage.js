@@ -2,18 +2,19 @@ class PoliciesPage {
     async render(container) {
         this.container = container;
         const employer = auth.user?.role === 'employer';
-        container.innerHTML = `<div class="card mb-3"><div class="card-header"><h3>Company policies, regulations & certificates</h3>${employer ? '<button class="btn btn-primary" onclick="pagePolicies.showCreate()">Add document</button>' : ''}</div><div class="card-body"><p class="text-secondary">Acknowledgment is recorded against your signed-in account. It is not a fingerprint or legally certified signature.</p><div id="policy-list">${ui.loader()}</div></div></div>`;
+        container.innerHTML = `<div class="card mb-3"><div class="card-header"><h3>Company policies, regulations & certificates</h3>${employer ? '<button class="btn btn-primary" onclick="pagePolicies.showCreate()">Add document</button>' : ''}${!employer ? '<button class="btn btn-secondary" onclick="pageAttendance.enrollPasskey()">Enroll device passkey</button>' : ''}</div><div class="card-body"><p class="text-secondary">Device passkeys are supported when available, but employees can acknowledge policies through their authenticated session when the device has no supported biometric/passkey capability.</p><div id="policy-list">${ui.loader()}</div></div></div>`;
         await this.load();
     }
     async load() {
         try {
+            const wasBlockingOtherPages = auth.user?.role === 'employee' && auth.user.mustAcknowledgePolicies === true;
             const response = await api.get('/policies');
             const list = document.getElementById('policy-list');
-            list.innerHTML = (response.policies || []).map(p => `<article class="card mb-2"><div class="card-body"><h4>${utils.escapeHtml(p.title)} <small>(${utils.escapeHtml(p.kind)}, v${p.version})</small></h4><p>${utils.escapeHtml(p.body)}</p>${p.hasFile ? `<button class="btn btn-secondary" onclick="pagePolicies.downloadFile('${p._id}')">Download ${utils.escapeHtml(p.fileName||'document')}</button>` : ''}${p.documentUrl ? `<p><a href="${utils.escapeHtml(p.documentUrl)}" target="_blank" rel="noopener">Open attached document</a></p>` : ''}${p.requiresAcknowledgment ? (p.acknowledged ? '<span class="badge badge-success">Acknowledged</span>' : `<button class="btn btn-primary" onclick="pagePolicies.acknowledge('${p._id}')">I have read and acknowledge</button>`) : ''}</div></article>`).join('') || '<p>No active company documents.</p>';
+            list.innerHTML = (response.policies || []).map(p => `<article class="card mb-2"><div class="card-body"><h4>${utils.escapeHtml(p.title)} <small>(${utils.escapeHtml(p.kind)}, v${p.version})</small></h4><p>${utils.escapeHtml(p.body)}</p>${p.hasFile ? `<button class="btn btn-secondary" onclick="pagePolicies.downloadFile('${p._id}')">Download ${utils.escapeHtml(p.fileName||'document')}</button>` : ''}${p.documentUrl ? `<p><a href="${utils.escapeHtml(p.documentUrl)}" target="_blank" rel="noopener">Open attached document</a></p>` : ''}${p.requiresAcknowledgment ? (p.acknowledged ? '<span class="badge badge-success">Acknowledged</span>' : `<button class="btn btn-primary" onclick="pagePolicies.acknowledge('${p._id}')">Acknowledge policy</button>`) : ''}</div></article>`).join('') || '<p>No active company documents.</p>';
             if (auth.user?.role === 'employee') {
                 const pending=(response.policies||[]).some(p=>p.requiresAcknowledgment&&!p.acknowledged);
                 auth.user.mustAcknowledgePolicies=pending;localStorage.setItem(CONFIG.STORAGE_KEYS.USER,JSON.stringify(auth.user));
-                if(!pending)router.navigate('dashboard');
+                if(wasBlockingOtherPages && !pending) router.navigate('dashboard');
             }
         } catch (err) { document.getElementById('policy-list').innerHTML = ui.errorState(err.message); }
     }
@@ -37,7 +38,20 @@ class PoliciesPage {
         catch(err){ui.showToast('error','Could not download document',err.message);}
     }
     async acknowledge(id) {
-        try { const result = await api.post(`/policies/${id}/acknowledge`, {}); ui.showToast('success', 'Acknowledged', result.note); await this.load(); }
+        try {
+            let result;
+            if (window.SimpleWebAuthnBrowser?.startAuthentication) {
+                try {
+                    const { options } = await api.post(`/policies/${id}/acknowledge/passkey/options`, {});
+                    const assertion = await window.SimpleWebAuthnBrowser.startAuthentication({ optionsJSON: options });
+                    result = await api.post(`/policies/${id}/acknowledge/passkey/verify`, assertion);
+                } catch (passkeyError) {
+                    if (!confirm('This device could not complete passkey verification. Continue with an authenticated electronic acknowledgment?')) throw passkeyError;
+                    result = await api.post(`/policies/${id}/acknowledge`, {});
+                }
+            } else result = await api.post(`/policies/${id}/acknowledge`, {});
+            ui.showToast('success', 'Acknowledged', result.note); await this.load();
+        }
         catch (err) { ui.showToast('error', 'Could not acknowledge', err.message); }
     }
 }

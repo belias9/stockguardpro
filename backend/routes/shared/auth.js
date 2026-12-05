@@ -7,6 +7,14 @@ const { body, validationResult } = require('express-validator');
 const authService = require('../../services/authService');
 const { authLimiter } = require('../../middleware/ratelimiter');
 
+const setRefreshCookie = (res, token) => res.setHeader('Set-Cookie', `sgp_refresh_token=${encodeURIComponent(token)}; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=2592000${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+const clearRefreshCookie = res => res.setHeader('Set-Cookie', `sgp_refresh_token=; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+const sendTokens = (res, result, status = 200) => {
+    if (result.refreshToken) setRefreshCookie(res, result.refreshToken);
+    const { refreshToken, ...safeResult } = result;
+    res.status(status).json({ success: true, ...safeResult });
+};
+
 const validate = (req, res, next) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -24,7 +32,7 @@ router.post('/company/login', authLimiter, [
 ], validate, async (req, res, next) => {
     try {
         const result = await authService.companyLogin(req, req.body);
-        res.json({ success: true, ...result });
+        sendTokens(res, result);
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
@@ -52,11 +60,13 @@ router.post('/user/login', authLimiter, [
 // POST /api/auth/refresh
 // ============================================================
 router.post('/refresh', [
-    body('refreshToken').notEmpty().withMessage('Refresh token required')
+        body('refreshToken').optional().isString().withMessage('Refresh token must be a string')
 ], validate, async (req, res, next) => {
     try {
-        const tokens = await authService.refreshToken(req, req.body.refreshToken);
-        res.json({ success: true, ...tokens });
+        const cookie = String(req.headers.cookie || '').split(';').map(part => part.trim()).find(part => part.startsWith('sgp_refresh_token='));
+        const cookieToken = cookie ? decodeURIComponent(cookie.slice('sgp_refresh_token='.length)) : null;
+        const tokens = await authService.refreshToken(req, cookieToken || req.body.refreshToken);
+        sendTokens(res, tokens);
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
@@ -66,7 +76,7 @@ router.post('/refresh', [
 // ============================================================
 // POST /api/auth/register-company
 // ============================================================
-router.post('/register-company', authLimiter, [
+router.post('/register-company', [
     body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Company name 2-100 characters'),
     body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
     body('phone').notEmpty().withMessage('Phone required'),
@@ -74,7 +84,7 @@ router.post('/register-company', authLimiter, [
 ], validate, async (req, res, next) => {
     try {
         const result = await authService.registerCompany(req, req.body);
-        res.status(201).json({ success: true, ...result });
+        sendTokens(res, result, 201);
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
@@ -102,7 +112,7 @@ router.post('/fingerprint/verify', [
 // ============================================================
 // POST /api/auth/forgot-password
 // ============================================================
-router.post('/forgot-password', authLimiter, [
+router.post('/forgot-password', [
     body('email').isEmail().normalizeEmail()
 ], validate, async (req, res, next) => {
     try {
@@ -133,6 +143,9 @@ router.post('/reset-password/:token', [
 // PUT /api/auth/change-password — requires auth
 // ============================================================
 const { protect } = require('../../middleware/auth');
+const PlatformSetting = require('../../models/PlatformSetting');
+
+router.post('/logout', (req, res) => { clearRefreshCookie(res); res.json({ success: true }); });
 
 router.put('/change-password', protect, [
     body('currentPassword').notEmpty(),
@@ -145,6 +158,44 @@ router.put('/change-password', protect, [
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
     }
+});
+
+router.get('/profile', protect, async (req, res, next) => {
+    try {
+        const User = require('../../models/User');
+        const Branch = require('../../models/Branch');
+        const Warehouse = require('../../models/Warehouse');
+        const user = await User.findById(req.user._id);
+        const [managedBranches, managedWarehouses] = await Promise.all([
+            Branch.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+            Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
+        ]);
+        res.json({ success: true, user: { ...user.toPublicJSON(), managedBranches, managedWarehouses } });
+    } catch (err) { next(err); }
+});
+
+router.put('/profile', protect, [
+    body('firstName').trim().isLength({ min: 1, max: 50 }),
+    body('lastName').trim().isLength({ min: 1, max: 50 }),
+    body('email').isEmail().normalizeEmail(),
+    body('phone').trim().notEmpty().isLength({ max: 40 }),
+    body('preferredLanguage').optional().trim().matches(/^[a-z]{2,10}(-[a-z]{2,10})?$/i).withMessage('Invalid language code')
+], validate, async (req, res, next) => {
+    try {
+        const User = require('../../models/User');
+        const duplicate = await User.findOne({ company: req.user.company, email: req.body.email, _id: { $ne: req.user._id } }).select('_id');
+        if (duplicate) return res.status(409).json({ success: false, error: 'Email is already used by another employee' });
+        const user = await User.findById(req.user._id);
+        user.firstName = req.body.firstName.trim(); user.lastName = req.body.lastName.trim(); user.email = req.body.email; user.phone = req.body.phone.trim();
+        if (req.body.preferredLanguage !== undefined) {
+            const settings = await PlatformSetting.findOne({ key: 'global' }).select('supportedLanguages').lean();
+            const language = req.body.preferredLanguage.toLowerCase();
+            if (!(settings?.supportedLanguages || ['en', 'fr']).includes(language)) return res.status(400).json({ success: false, error: 'That language is not enabled by the platform' });
+            user.preferredLanguage = language;
+        }
+        await user.save();
+        res.json({ success: true, user: user.toPublicJSON() });
+    } catch (err) { next(err); }
 });
 
 // ============================================================

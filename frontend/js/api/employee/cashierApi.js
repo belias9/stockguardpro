@@ -6,4 +6,5 @@
     getReport: (date) => api.get(`/cashier/report?date=${date || ''}`),
     close: (data) => api.post('/cashier/close', data),
     listSessions: (params) => api.get(`/cashier/sessions?${qs(params)}`)
+    ,confirmHandover: (id, data) => api.post(`/cashier/sessions/${id}/confirm-handover`, data)
 };

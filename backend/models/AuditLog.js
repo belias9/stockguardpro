@@ -30,9 +30,11 @@ const ACTIONS = [
     
     // Attendance
     'ATTENDANCE_CLOCK_IN', 'ATTENDANCE_CLOCK_OUT', 'ATTENDANCE_ABSENCE_REVIEW',
+    'LEAVE_REQUESTED', 'LATE_PERMISSION_REQUESTED', 'LEAVE_REQUEST_APPROVED',
+    'LEAVE_REQUEST_DENIED', 'LEAVE_REQUEST_CANCELLED',
     
     // Salary
-    'SALARY_GENERATE', 'SALARY_PAY', 'SALARY_DISPUTE', 'SALARY_RESOLVE',
+    'SALARY_GENERATE', 'SALARY_PAY', 'SALARY_RECEIVED', 'SALARY_DISPUTE', 'SALARY_RESOLVE',
     'ADVANCE_REQUEST', 'ADVANCE_APPROVE', 'ADVANCE_REJECT',
     'BONUS_ADD', 'BONUS_APPROVE', 'BONUS_REJECT',
     
@@ -63,7 +65,7 @@ const ENTITY_TYPES = [
     'User', 'Company', 'Branch', 'Warehouse', 'Device',
     'Inventory', 'Withdrawal', 'Receipt', 'PreRecord', 'InventoryAudit',
     'Attendance', 'Salary', 'Communication', 'Customer', 'CustomerOrder',
-    'CashierSession', 'EndOfDayReport', 'PriceApproval', 'Settings', 'System'
+    'CashierSession', 'LeaveRequest', 'EndOfDayReport', 'PriceApproval', 'Settings', 'System'
 ];
 
 const auditLogSchema = new mongoose.Schema({

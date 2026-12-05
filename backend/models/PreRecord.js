@@ -50,6 +50,9 @@ const preRecordSchema = new mongoose.Schema({
         contact: { type: String, default: '' },
         address: { type: String, default: '' }
     },
+    expectedDeliveryDate: { type: Date, default: null, index: true },
+    deliveredAt: { type: Date, default: null },
+    deliveryStatus: { type: String, enum: ['not_scheduled', 'scheduled', 'delivered', 'late'], default: 'not_scheduled', index: true },
 
     // ============ Status ============
     status: { type: String, enum: STATUS, default: 'pending', index: true },
@@ -82,6 +85,7 @@ preRecordSchema.index({ company: 1, status: 1, createdAt: -1 });
 preRecordSchema.index({ branch: 1, status: 1 });
 preRecordSchema.index({ buyer: 1, createdAt: -1 });
 preRecordSchema.index({ warehouse: 1, status: 1 });
+preRecordSchema.index({ company: 1, supplier: 1, purchaseDate: -1 });
 
 // ============================================================
 // Pre-validate: generate ID + totals + validate last item has image
@@ -93,7 +97,7 @@ preRecordSchema.pre('validate', function (next) {
                     String(date.getMonth() + 1).padStart(2, '0') +
                     String(date.getDate()).padStart(2, '0');
         const rand = Math.floor(1000 + Math.random() * 9000);
-        this.preRecordId = `PR-${ymd}-${rand}`;
+        this.preRecordId = `PUR${ymd}${rand}`;
     }
 
     // Calculate totals

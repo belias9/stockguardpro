@@ -20,13 +20,13 @@ class ApiClient {
             ...options.headers
         };
 
-        const config = { method, headers, body: options.body ? JSON.stringify(options.body) : undefined };
+        const config = { method, credentials: 'include', headers, body: options.body ? JSON.stringify(options.body) : undefined };
 
         try {
             const res = await fetch(url, config);
             const data = await res.json().catch(() => ({}));
 
-            if (res.status === 401 && auth.refreshToken) {
+            if (res.status === 401) {
                 const refreshed = await auth.refreshAccessToken();
                 if (refreshed) return this.request(endpoint, options);
                 auth.logout();
@@ -47,6 +47,7 @@ class ApiClient {
     get(url) { return this.request(url, { method: 'GET' }); }
     post(url, body) { return this.request(url, { method: 'POST', body }); }
     put(url, body) { return this.request(url, { method: 'PUT', body }); }
+    patch(url, body) { return this.request(url, { method: 'PATCH', body }); }
     del(url) { return this.request(url, { method: 'DELETE' }); }
 }
 

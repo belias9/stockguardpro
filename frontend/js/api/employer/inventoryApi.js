@@ -5,7 +5,9 @@ const inventoryApi = {
     storeOptions: () => api.get('/inventory/store-options'),
     get: (id) => api.get(`/inventory/${id}`),
     create: (data) => api.post('/inventory', data),
+    importItems: (data) => api.post('/inventory/import', data),
     update: (id, data) => api.put(`/inventory/${id}`, data),
+    setSellingPrice: (id, sellingPrice) => api.patch(`/inventory/${id}/selling-price`, { sellingPrice }),
     adjust: (id, data) => api.post(`/inventory/${id}/adjust`, data),
     remove: (id) => api.del(`/inventory/${id}`)
 };

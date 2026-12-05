@@ -39,7 +39,7 @@ async function generateBranchReport(company, branch, dateText, start, end) {
     const base = { company: company._id, branch: branch._id };
     const [pres, inv, receipts, attendees, employees, withdrawals, incomingWithdrawals, sessions] = await Promise.all([
         PreRecord.find({ ...base, purchaseDate: { $gte: start, $lt: end } }).select('preRecordId buyerName totalItems totalCost status'),
-        Inventory.find({ ...base, isActive: true }).select('name itemCode quantity reorderPoint location'),
+        Inventory.find({ ...base, isActive: true }).select('name itemCode quantity reorderPoint locationType warehouse store').populate('warehouse', 'name').populate('store', 'name'),
         Receipt.find({ ...base, createdAt: { $gte: start, $lt: end }, status: { $nin: ['cancelled', 'refunded'] } }).select('receiptId customer.name totalAmount totalCost totalProfit paymentStatus soldByName createdAt'),
         Attendance.find({ ...base, date: { $gte: start, $lt: end } }).select('status employee'),
         User.countDocuments({ ...base, role: 'employee', isActive: true, accountClosed: false }),
@@ -67,7 +67,7 @@ async function generateBranchReport(company, branch, dateText, start, end) {
         attendance: { totalEmployees: employees, present: attendanceCounts.present, late: attendanceCounts.late, absent: attendanceCounts.absent, onLeave: attendanceCounts.onLeave, notClocked: Math.max(0, employees - attendees.length), attendanceRate: employees ? Math.round(((attendanceCounts.present + attendanceCounts.late) / employees) * 1000) / 10 : 0 },
         cashier: { totalSessions: sessions.length, totalTransactions: confirmedReceipts.length, totalReceived, totalCost, totalProfit, profitMargin: totalReceived ? Math.round(totalProfit / totalReceived * 10000) / 100 : 0, totalDisputed: receipts.filter(r=>r.paymentStatus==='disputed').length, totalPending: receipts.filter(r=>r.paymentStatus==='pending').length, perCashier: sessions.map(s=>({ cashierName:s.cashierName, transactions:s.totals.transactionCount, totalReceived:s.totals.totalReceived, totalProfit:s.totals.totalProfit, disputed:s.totals.disputedCount })) },
         transfers: { pending: withdrawals.filter(w=>w.status==='pending'||w.status==='approved').length, inTransit: withdrawals.filter(w=>w.status==='in_transit').length, completedToday: [...withdrawals.filter(w=>w.status==='completed'&&w.updatedAt>=start&&w.updatedAt<end), ...incomingWithdrawals.filter(w=>w.status==='completed')].length, totalValue: withdrawals.filter(w=>w.createdAt>=start&&w.createdAt<end).reduce((n,w)=>n+(w.totalCost||0),0) },
-        inventoryAlerts: { lowStockCount: low.length, outOfStockCount: out.length, lowStockItems: low.slice(0,100).map(i=>({ itemCode:i.itemCode, itemName:i.name, quantity:i.quantity, reorderPoint:i.reorderPoint, warehouse:i.location?.warehouse || '' })) }
+        inventoryAlerts: { lowStockCount: low.length, outOfStockCount: out.length, lowStockItems: low.slice(0,100).map(i=>({ itemCode:i.itemCode, itemName:i.name, quantity:i.quantity, reorderPoint:i.reorderPoint, locationType: i.locationType || (i.store ? 'store' : 'warehouse'), locationName: i.store?.name || i.warehouse?.name || 'Unassigned location', warehouse: i.warehouse?.name || '' })) }
     });
     report.markSent('in_app');
     try { await report.save(); }
@@ -76,13 +76,13 @@ async function generateBranchReport(company, branch, dateText, start, end) {
     return report;
 }
 
-async function generateCompanyReports(company, date = new Date()) {
+async function generateCompanyReports(company, date = new Date(), branchId = null) {
     const timezone = company.settings?.timezone || 'UTC';
     const parts = localDateParts(date, timezone);
     const dateText = `${parts.year}-${parts.month}-${parts.day}`;
     const start = localMidnightUtc(dateText, timezone);
     const end = new Date(start.getTime() + 86400000);
-    const branches = await Branch.find({ company: company._id, isActive: true }).select('_id name');
+    const branches = await Branch.find({ company: company._id, isActive: true, ...(branchId ? { _id: branchId } : {}) }).select('_id name');
     const reports = [];
     for (const branch of branches) reports.push(await generateBranchReport(company, branch, dateText, start, end));
     return reports;

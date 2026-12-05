@@ -10,7 +10,8 @@ class AuthManager {
 
     init() {
         this.token = localStorage.getItem(CONFIG.STORAGE_KEYS.TOKEN);
-        this.refreshToken = localStorage.getItem(CONFIG.STORAGE_KEYS.REFRESH_TOKEN);
+        // Refresh tokens are HttpOnly cookies and must never be readable by JS.
+        this.refreshToken = true;
         const userData = localStorage.getItem(CONFIG.STORAGE_KEYS.USER);
         const companyData = localStorage.getItem(CONFIG.STORAGE_KEYS.COMPANY);
         const branchData = localStorage.getItem(CONFIG.STORAGE_KEYS.SELECTED_BRANCH);
@@ -54,6 +55,7 @@ class AuthManager {
 
             const res = await fetch(`${CONFIG.API_BASE_URL}/auth/user/login`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ email, password, companyId: this.company.id })
             });
@@ -61,12 +63,11 @@ class AuthManager {
             if (!res.ok) throw new Error(data.error || 'Login failed');
 
             this.token = data.accessToken;
-            this.refreshToken = data.refreshToken;
+            this.refreshToken = true;
             this.user = data.user;
             this.isAuthenticated = true;
 
             localStorage.setItem(CONFIG.STORAGE_KEYS.TOKEN, data.accessToken);
-            localStorage.setItem(CONFIG.STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
             localStorage.setItem(CONFIG.STORAGE_KEYS.USER, JSON.stringify(data.user));
 
             return { success: true, user: data.user };
@@ -79,6 +80,7 @@ class AuthManager {
         try {
             const res = await fetch(`${CONFIG.API_BASE_URL}/auth/register-company`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(companyData)
             });
@@ -86,13 +88,12 @@ class AuthManager {
             if (!res.ok) throw new Error(data.error || 'Registration failed');
 
             this.token = data.accessToken;
-            this.refreshToken = data.refreshToken;
+            this.refreshToken = true;
             this.user = data.user;
             this.company = data.company;
             this.isAuthenticated = true;
 
             localStorage.setItem(CONFIG.STORAGE_KEYS.TOKEN, data.accessToken);
-            localStorage.setItem(CONFIG.STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
             localStorage.setItem(CONFIG.STORAGE_KEYS.USER, JSON.stringify(data.user));
             localStorage.setItem(CONFIG.STORAGE_KEYS.COMPANY, JSON.stringify(data.company));
 
@@ -107,15 +108,15 @@ class AuthManager {
             if (!this.refreshToken) throw new Error('No refresh token');
             const res = await fetch(`${CONFIG.API_BASE_URL}/auth/refresh`, {
                 method: 'POST',
+                credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ refreshToken: this.refreshToken })
+                body: undefined
             });
             const data = await res.json();
             if (!res.ok) throw new Error('Refresh failed');
             this.token = data.accessToken;
-            this.refreshToken = data.refreshToken;
+            this.refreshToken = true;
             localStorage.setItem(CONFIG.STORAGE_KEYS.TOKEN, data.accessToken);
-            localStorage.setItem(CONFIG.STORAGE_KEYS.REFRESH_TOKEN, data.refreshToken);
             return true;
         } catch {
             this.logout();
@@ -135,7 +136,7 @@ class AuthManager {
 
     clearSession() {
         this.token = null;
-        this.refreshToken = null;
+        this.refreshToken = false;
         this.user = null;
         this.company = null;
         this.selectedBranch = null;

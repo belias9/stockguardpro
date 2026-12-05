@@ -3,6 +3,7 @@
  * Create sales, below-price approval, cashier confirmation.
  */
 const Receipt = require('../models/Receipt');
+const AccountingConfig = require('../models/AccountingConfig');
 const Customization = require('../models/Customization');
 const Company = require('../models/company');
 const Inventory = require('../models/Inventory');
@@ -10,9 +11,12 @@ const Warehouse = require('../models/Warehouse');
 const Store = require('../models/Store');
 const PriceApproval = require('../models/PriceApproval');
 const User = require('../models/User');
+const mongoose = require('mongoose');
 const auditHelper = require('../utils/auditHelper');
 const { nextSequentialCode } = require('./sequenceService');
 const { getViewerRole } = require('./inventoryService');
+const notificationService = require('./notificationService');
+const customerService = require('./customerService');
 
 // ============================================================
 // List receipts
@@ -72,6 +76,8 @@ async function createReceipt(req, data) {
     }
     if (!storeLocation) throw { status: 400, message: 'Store location required' };
 
+    const accountingConfig = await AccountingConfig.findOne({ company: req.user.company }).lean();
+    const configuredTaxRates = new Map((accountingConfig?.taxRates || []).filter(rate => rate.isActive !== false).map(rate => [String(rate.code).toUpperCase(), rate]));
     const processedItems = [];
     let subtotal = 0, totalCost = 0, totalDiscount = 0, totalTax = 0;
     let hasBelowPriceItems = false;
@@ -83,7 +89,8 @@ async function createReceipt(req, data) {
         ? await Store.findOne({ _id: storeId, company: req.user.company, isActive: true })
         : null;
     if (storeId && !saleStore) throw { status: 404, message: 'Store not found or inactive' };
-    if (req.user.role !== 'employer' && saleStore && saleStore.branch.toString() !== req.user.branch.toString()) {
+    const canCrossBranchSale = req.user.role === 'employer' || req.user.activeRoles?.includes('manager') || req.user.delegatedPermissions?.some(p => p.enabled && p.key === 'receipts.create');
+    if (req.user.role !== 'employer' && saleStore && saleStore.branch.toString() !== req.user.branch.toString() && !canCrossBranchSale) {
         throw { status: 403, message: 'Sales can only be created at a store in your assigned branch' };
     }
 
@@ -96,10 +103,21 @@ async function createReceipt(req, data) {
             // No block â€” just track
         }
 
-        const qty = parseFloat(item.quantity);
-        const price = parseFloat(item.unitPrice);
+        const cartons = item.cartons !== undefined && item.cartons !== '' && item.cartons !== null ? Number(item.cartons) : null;
+        const quantityPerCarton = cartons !== null ? Number(item.quantityPerCarton || inv.quantityPerCarton) : null;
+        const suppliedCartonPrice = cartons !== null && item.cartonPrice !== undefined && item.cartonPrice !== '' ? Number(item.cartonPrice) : null;
+        if (cartons !== null && (!Number.isFinite(cartons) || cartons <= 0 || !Number.isFinite(quantityPerCarton) || quantityPerCarton <= 0 || (suppliedCartonPrice !== null && (!Number.isFinite(suppliedCartonPrice) || suppliedCartonPrice <= 0)))) {
+            throw { status: 400, message: `Invalid carton quantity for ${inv.name}` };
+        }
+        const qty = cartons !== null ? cartons * quantityPerCarton : parseFloat(item.quantity);
+        const price = suppliedCartonPrice !== null ? suppliedCartonPrice / quantityPerCarton : parseFloat(item.unitPrice);
         const discount = parseFloat(item.discount || 0);
-        const tax = parseFloat(item.tax || 0);
+        const taxCode = String(item.taxCode || data.taxCode || '').trim().toUpperCase();
+        const configuredTax = taxCode ? configuredTaxRates.get(taxCode) : null;
+        if (taxCode && !configuredTax) throw { status: 400, message: `Tax code ${taxCode} is not configured for this company` };
+        const taxableBase = Math.max(0, qty * price - discount);
+        const suppliedTax = item.tax !== undefined && item.tax !== '' ? Number(item.tax) : null;
+        const tax = suppliedTax !== null ? suppliedTax : configuredTax ? Math.round(taxableBase * configuredTax.rate) / 100 : 0;
 
         if (qty <= 0) throw { status: 400, message: `Invalid quantity for ${inv.name}` };
         if (qty > inv.quantity) throw { status: 409, message: `Insufficient stock for ${inv.name}. Available: ${inv.quantity}` };
@@ -120,12 +138,16 @@ async function createReceipt(req, data) {
             itemCode: inv.itemCode,
             itemName: inv.name,
             quantity: qty,
+            cartons,
+            quantityPerCarton,
+            cartonPrice: cartons !== null ? (suppliedCartonPrice !== null ? suppliedCartonPrice : price * quantityPerCarton) : null,
             unit: inv.unit,
             unitPrice: price,
             unitCost: inv.unitCost,
             totalPrice: lineTotal,
             discount,
             tax,
+            taxCode,
             originWarehouse: inv.locationType === 'warehouse' ? inv.warehouse : null,
             originWarehouseName: inv.locationType === 'warehouse' ? (originLocation?.name || '') : '',
             originStore: inv.locationType === 'store' ? inv.store : null,
@@ -169,7 +191,7 @@ async function createReceipt(req, data) {
 
     const receipt = new Receipt({
         company: req.user.company,
-        receiptId: await nextSequentialCode(Receipt, 'receiptId', req.user.company, 'receipt', 'RCP', 5),
+        receiptId: await nextSequentialCode(Receipt, 'receiptId', req.user.company, 'receipt', 'RCP', 4),
         branch: branchToUse,
         items: processedItems,
         paymentMethod,
@@ -187,6 +209,27 @@ async function createReceipt(req, data) {
     });
 
     await receipt.save();
+
+    // Warehouse-originating sale lines require the warehouse controller to
+    // prepare/hand over the goods. Keep this notification recipient-scoped;
+    // do not broadcast a customer's receipt to the whole company.
+    const warehouseIds = [...new Set(processedItems.filter(i => i.originWarehouse).map(i => String(i.originWarehouse)))];
+    if (warehouseIds.length) {
+        const warehouses = await Warehouse.find({ _id: { $in: warehouseIds }, company: req.user.company }).select('_id manager branch').lean();
+        const managers = warehouses.map(w => w.manager).filter(Boolean);
+        const branchIds = warehouses.map(w => w.branch).filter(Boolean);
+        const assigned = await User.find({ company: req.user.company, isActive: true, $or: [{ _id: { $in: managers } }, { assignedWarehouses: { $in: warehouseIds } }, { activeRoles: 'main_stock' }] }).select('_id').lean();
+        const recipientIds = [...new Set([...managers.map(String), ...assigned.map(u => String(u._id))])];
+        if (recipientIds.length) await notificationService.notifyUsers({ company: req.user.company, userIds: recipientIds, type: 'warehouse_dispatch_required', title: 'Warehouse dispatch required', message: `Receipt ${receipt.receiptId} includes goods from your warehouse. Prepare and confirm dispatch to the collecting person.`, page: 'receipts', entityType: 'Receipt', entityId: receipt._id });
+    }
+
+    // Customer capture is deliberately best-effort: a malformed customer
+    // profile must never prevent a valid sale from being recorded.
+    const hasEnteredCustomer = customer && (customer.phone || (customer.name && customer.name !== 'Walk-in Customer'));
+    if (hasEnteredCustomer) {
+        try { await customerService.upsertFromReceipt(req, customer, totalAmount, receipt.createdAt); }
+        catch (err) { console.warn('[Receipt] Customer upsert skipped:', err.message); }
+    }
 
     if (receipt.status === 'finalized') await deductReceiptStock(receipt, req.user);
 
@@ -214,6 +257,10 @@ async function createReceipt(req, data) {
                     receipt: receipt._id
                 });
                 await pa.save();
+                if (crossBranch && item.originWarehouse) {
+                    const assigned = await User.find({ company: req.user.company, isActive: true, $or: [{ role: 'employer' }, { activeRoles: 'manager' }, { assignedWarehouses: item.originWarehouse }] }).select('_id').lean();
+                    await notificationService.notifyUsers({ company: req.user.company, userIds: assigned.map(user => user._id), type: 'cross_branch_sale_requested', title: 'Cross-branch sale request', message: `${req.user.firstName} ${req.user.lastName} requested ${item.quantity} ${item.unit} of ${item.itemName} from your warehouse for another branch.`, page: 'manager-approvals', entityType: 'PriceApproval', entityId: pa._id });
+                }
             }
         }
     }
@@ -238,19 +285,31 @@ async function deductReceiptStock(receipt, user) {
         entry.quantity += line.quantity;
         demand.set(key, entry);
     }
-    const inventories = [];
-    for (const [inventoryId, line] of demand) {
-        const inv = await Inventory.findOne({ _id: inventoryId, company: receipt.company, isActive: true });
-        if (!inv || inv.quantity < line.quantity) throw { status: 409, message: `Insufficient stock for ${line.itemName}` };
-        inventories.push([inv, line]);
+    const apply = async session => {
+        for (const [inventoryId, line] of demand) {
+            const query = Inventory.findOne({ _id: inventoryId, company: receipt.company, isActive: true });
+            const inv = session ? query.session(session) : query;
+            const item = await inv;
+            if (!item || item.quantity < line.quantity) throw { status: 409, message: `Insufficient stock for ${line.itemName}` };
+            if (item.movements.some(m => m.reference === receipt.receiptId && m.reason === `Sale ${receipt.receiptId}`)) continue;
+            item.recordMovement({ type: 'out', quantity: -line.quantity, reason: `Sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: user?._id || receipt.soldBy, performedByName: user ? `${user.firstName} ${user.lastName}` : receipt.soldByName });
+            await item.save(session ? { session } : undefined);
+        }
+        receipt.stockDeducted = true;
+        await receipt.save(session ? { session } : undefined);
+    };
+    const session = await mongoose.startSession();
+    try {
+        await session.withTransaction(async () => {
+            await apply(session);
+        });
+    } catch (err) {
+        if (/transaction numbers are only allowed|replica set|mongos/i.test(String(err.message || err))) {
+            await apply(null);
+        } else throw err;
+    } finally {
+        await session.endSession();
     }
-    for (const [inv, line] of inventories) {
-        if (inv.movements.some(m => m.reference === receipt.receiptId && m.reason === `Sale ${receipt.receiptId}`)) continue;
-        inv.recordMovement({ type: 'out', quantity: -line.quantity, reason: `Sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: user?._id || receipt.soldBy, performedByName: user ? `${user.firstName} ${user.lastName}` : receipt.soldByName });
-        await inv.save();
-    }
-    receipt.stockDeducted = true;
-    await receipt.save();
 }
 
 // ============================================================
@@ -264,9 +323,25 @@ async function confirmPayment(req, id, notes) {
         throw { status: 403, message: 'Not authorized' };
     }
 
-    receipt.confirmPayment(req.user, notes || '');
+    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier') && !req.user.activeRoles?.includes('manager');
+    const isReconfirmation = receipt.paymentStatus === 'confirmed' && receipt.requiresCashierReconfirmation;
+    if (receipt.paymentStatus === 'confirmed' && !isReconfirmation) throw { status: 400, message: 'Payment already confirmed' };
+    if (isReconfirmation && !isCashier) throw { status: 403, message: 'Only the cashier can reconfirm this payment' };
+    if (isReconfirmation) {
+        receipt.requiresCashierReconfirmation = false;
+        receipt.cashierConfirmation.confirmedBy = req.user._id;
+        receipt.cashierConfirmation.confirmedByName = `${req.user.firstName} ${req.user.lastName}`;
+        receipt.cashierConfirmation.confirmedAt = new Date();
+        receipt.cashierConfirmation.notes = notes || 'Cashier reconfirmed';
+    } else {
+        receipt.confirmPayment(req.user, notes || '');
+        if (!isCashier) {
+            receipt.requiresCashierReconfirmation = true;
+            receipt.previousConfirmation = { confirmedByName: `${req.user.firstName} ${req.user.lastName}`, confirmedAt: new Date(), notes: notes || '' };
+        }
+    }
     await receipt.save();
-    await require('./ledgerService').postReceipt(receipt);
+    if (isCashier) await require('./ledgerService').postReceipt(receipt);
 
     await auditHelper.log(req, {
         action: 'PAYMENT_CONFIRM',
@@ -325,23 +400,29 @@ async function cancelReceipt(req, id, reason) {
             entry.quantity += line.quantity;
             returns.set(key, entry);
         }
-        for (const [inventoryId, line] of returns) {
-            const inv = await Inventory.findOne({ _id: inventoryId, company: receipt.company });
-            if (!inv) throw { status: 409, message: `Cannot restore stock for missing item ${line.itemName}` };
-            if (inv.movements.some(m => m.reference === receipt.receiptId && m.reason === `Cancelled sale ${receipt.receiptId}`)) continue;
-            inv.recordMovement({ type: 'return', quantity: line.quantity, reason: `Cancelled sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
-            await inv.save();
+        const session = await mongoose.startSession();
+        try {
+            await session.withTransaction(async () => {
+                for (const [inventoryId, line] of returns) {
+                    const inv = await Inventory.findOne({ _id: inventoryId, company: receipt.company }).session(session);
+                    if (!inv) throw { status: 409, message: `Cannot restore stock for missing item ${line.itemName}` };
+                    if (inv.movements.some(m => m.reference === receipt.receiptId && m.reason === `Cancelled sale ${receipt.receiptId}`)) continue;
+                    inv.recordMovement({ type: 'return', quantity: line.quantity, reason: `Cancelled sale ${receipt.receiptId}`, reference: receipt.receiptId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+                    await inv.save({ session });
+                }
+                receipt.stockDeducted = false;
+                receipt.status = 'cancelled';
+                receipt.cancellation = { cancelledAt: new Date(), cancelledBy: req.user._id, reason: reason || 'Cancelled' };
+                await receipt.save({ session });
+            });
+        } finally {
+            await session.endSession();
         }
-        receipt.stockDeducted = false;
+    } else {
+        receipt.status = 'cancelled';
+        receipt.cancellation = { cancelledAt: new Date(), cancelledBy: req.user._id, reason: reason || 'Cancelled' };
+        await receipt.save();
     }
-
-    receipt.status = 'cancelled';
-    receipt.cancellation = {
-        cancelledAt: new Date(),
-        cancelledBy: req.user._id,
-        reason: reason || 'Cancelled'
-    };
-    await receipt.save();
 
     await auditHelper.log(req, {
         action: 'RECEIPT_CANCEL',
@@ -351,6 +432,36 @@ async function cancelReceipt(req, id, reason) {
         severity: 'warning'
     });
 
+    return receipt.toPublicJSON(getViewerRole(req.user));
+}
+
+// Only unpaid draft receipts can be edited. Finalized or stock-affecting
+// receipts remain immutable and must use the cancellation workflow.
+async function updateReceipt(req, id, data = {}) {
+    const receipt = await Receipt.findOne({ _id: id, company: req.user.company });
+    if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    const requiresApproval = req.user.role !== 'employer' && (receipt.status !== 'draft' || receipt.paymentStatus !== 'pending' || receipt.stockDeducted);
+    if (req.user.role !== 'employer') {
+        if (String(receipt.branch) !== String(req.user.branch)) throw { status: 403, message: 'Not authorized for this branch' };
+        if (!req.user.activeRoles?.includes('manager') && String(receipt.soldBy) !== String(req.user._id)) throw { status: 403, message: 'Only the salesperson who created this receipt can request changes' };
+    }
+    const changes = { customer: data.customer, paymentMethod: data.paymentMethod };
+    if (changes.paymentMethod !== undefined && !Receipt.schema.path('paymentMethod').enumValues.includes(changes.paymentMethod)) throw { status: 400, message: 'Invalid payment method' };
+    if (requiresApproval) {
+        const ManagementApproval = require('../models/ManagementApproval');
+        const approval = await ManagementApproval.create({ company: req.user.company, branch: receipt.branch, type: 'receipt_edit', targetUser: req.user._id, requestedBy: req.user._id, payload: { receiptId: receipt._id, changes } });
+        return { pendingApproval: true, approval, message: 'Receipt changes were submitted for approval.' };
+    }
+    if (data.customer !== undefined) {
+        if (!data.customer || typeof data.customer !== 'object') throw { status: 400, message: 'Customer details must be an object' };
+        receipt.customer = { name: String(data.customer.name || 'Walk-in Customer').trim().slice(0, 160), phone: String(data.customer.phone || '').trim().slice(0, 40), email: String(data.customer.email || '').trim().slice(0, 160) };
+    }
+    if (data.paymentMethod !== undefined) {
+        if (!Receipt.schema.path('paymentMethod').enumValues.includes(data.paymentMethod)) throw { status: 400, message: 'Invalid payment method' };
+        receipt.paymentMethod = data.paymentMethod;
+    }
+    await receipt.save();
+    await auditHelper.log(req, { action: 'RECEIPT_UPDATE', entityType: 'Receipt', entityId: receipt._id, entityName: receipt.receiptId });
     return receipt.toPublicJSON(getViewerRole(req.user));
 }
 
@@ -432,5 +543,5 @@ async function rejectPriceApproval(req, approvalId, reason) {
 
 module.exports = {
     listReceipts, createReceipt, confirmPayment,
-    disputePayment, cancelReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval
+    disputePayment, cancelReceipt, updateReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval
 };

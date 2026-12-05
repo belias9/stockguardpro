@@ -13,6 +13,10 @@ function initSocket() {
         socket.on('withdrawal:dispatched', (d) => ui.showToast('info', 'Dispatched', d.withdrawalId));
         socket.on('payment:confirmed', (d) => ui.showToast('success', 'Payment Confirmed', d.receiptId));
         socket.on('message:new', (d) => ui.showToast('info', 'New Message', d.subject));
+        socket.on('notification', (d) => {
+            ui.showToast('warning', d.title || 'Approval required', d.message || 'A new approval requires your attention.');
+            if (typeof refreshNotificationBadges === 'function') refreshNotificationBadges();
+        });
     } catch (err) {
         console.error('[Socket] Init failed:', err);
     }

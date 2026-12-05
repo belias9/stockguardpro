@@ -18,7 +18,8 @@ async function listLogs(req) {
     const query = { company: req.user.company };
 
     if (req.user.role === 'employer') {
-        if (branchId) query.branch = branchId;
+        if (req.branch) query.branch = req.branch;
+        else if (branchId) query.branch = branchId;
     } else {
         query.branch = req.user.branch;
     }
@@ -57,7 +58,7 @@ async function getLog(req, id) {
     const log = await AuditLog.findOne({ _id: id, company: req.user.company })
         .populate('performedBy', 'firstName lastName role');
 
-    if (!log) throw { status: 404, message: 'Audit log not found' };
+    if (!log || (req.branch && String(log.branch) !== String(req.branch))) throw { status: 404, message: 'Audit log not found' };
     return log.toPublicJSON();
 }
 
@@ -114,6 +115,7 @@ async function exportLogs(req) {
     const { startDate, endDate, action, entityType } = req.query;
 
     const query = { company: req.user.company };
+    if (req.user.role === 'employer' && req.branch) query.branch = req.branch;
     if (startDate || endDate) {
         query.timestamp = {};
         if (startDate) query.timestamp.$gte = new Date(startDate);
@@ -149,6 +151,7 @@ async function getUserLogs(req, userId) {
 
     const query = { company: req.user.company, performedBy: userId };
     if (req.user.role !== 'employer') query.branch = req.user.branch;
+    else if (req.branch) query.branch = req.branch;
 
     const logs = await AuditLog.find(query)
         .sort({ timestamp: -1 })

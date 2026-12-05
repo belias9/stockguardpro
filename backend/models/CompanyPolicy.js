@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const policySchema = new mongoose.Schema({
     company: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true, index: true },
+    branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null, index: true },
     title: { type: String, required: true, trim: true, maxlength: 160 },
     body: { type: String, required: true, maxlength: 20000 },
     kind: { type: String, enum: ['policy', 'regulation', 'certificate'], default: 'policy' },

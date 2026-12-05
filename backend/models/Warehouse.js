@@ -19,6 +19,8 @@ const warehouseSchema = new mongoose.Schema({
         required: [true, 'Branch is required'],
         index: true
     },
+    isCentral: { type: Boolean, default: false, index: true },
+    servedBranches: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Branch' }],
 
     // ============ Identity ============
     name: {
@@ -86,6 +88,7 @@ warehouseSchema.index({ company: 1, code: 1 }, { unique: true });
 
 // Query: warehouses for a branch
 warehouseSchema.index({ branch: 1, isActive: 1 });
+warehouseSchema.index({ servedBranches: 1, isActive: 1 });
 
 // Query: find by manager
 warehouseSchema.index({ manager: 1 });

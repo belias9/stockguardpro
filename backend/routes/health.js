@@ -14,10 +14,16 @@ const DB_STATES = {
     3: 'disconnecting'
 };
 
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
     const dbState = DB_STATES[mongoose.connection.readyState] || 'unknown';
     const healthy = mongoose.connection.readyState === 1;
 
+    let aiQueue = { pending: 0, processing: 0, failed: 0 };
+    try {
+        const AIAnalysisQueue = require('../models/AIAnalysisQueue');
+        const rows = await AIAnalysisQueue.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]);
+        for (const row of rows) if (Object.prototype.hasOwnProperty.call(aiQueue, row._id)) aiQueue[row._id] = row.count;
+    } catch (_) { aiQueue = { status: 'unavailable' }; }
     res.status(healthy ? 200 : 503).json({
         status: healthy ? 'OK' : 'DEGRADED',
         timestamp: new Date().toISOString(),
@@ -38,8 +44,16 @@ router.get('/', (req, res) => {
             whatsapp: !!process.env.WHATSAPP_ACCESS_TOKEN,
             sync: process.env.SYNC_ENABLED === 'true'
         },
+        queues: { aiAnalysis: aiQueue },
         uptime: Math.floor(process.uptime()) + 's'
     });
+});
+
+router.get('/history', async (req, res) => {
+    try {
+        const history = await require('../services/healthHistoryService').history(req.query.limit);
+        res.json({ success: true, history });
+    } catch (error) { res.status(503).json({ success: false, error: 'Health history unavailable' }); }
 });
 
 module.exports = router;

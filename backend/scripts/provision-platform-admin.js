@@ -8,6 +8,6 @@ const PlatformAdmin = require('../models/PlatformAdmin');
     await mongoose.connect(process.env.MONGODB_URI);
     if (await PlatformAdmin.exists({ email: process.env.PLATFORM_ADMIN_EMAIL.toLowerCase() })) throw new Error('Platform admin already exists');
     await PlatformAdmin.create({ email: process.env.PLATFORM_ADMIN_EMAIL, password: process.env.PLATFORM_ADMIN_PASSWORD, name: process.env.PLATFORM_ADMIN_NAME, role: 'super_admin' });
-    console.log('Platform Super Admin provisioned. Remove the bootstrap password from the environment after use.');
+    console.log('Super Admin provisioned. Remove the bootstrap password from the environment after use.');
     await mongoose.disconnect();
 })().catch(async error => { console.error(error.message); try { await mongoose.disconnect(); } catch {} process.exitCode = 1; });
