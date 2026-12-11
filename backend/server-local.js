@@ -9,13 +9,8 @@ process.env.APP_MODE = 'local';
 const ENV = require('./config/environment');
 const logger = require('./utils/logger');
 
-if (!process.env.BRANCH_ID) {
-    console.error('❌ BRANCH_ID is required for local server. Set in .env');
-    process.exit(1);
-}
-
 logger.info('[Local Server] Starting in LOCAL mode', {
-    branch: process.env.BRANCH_ID,
+    branches: process.env.LOCAL_ALLOWED_BRANCH_IDS || 'validated at startup',
     cloud: process.env.CLOUD_API_URL || 'not configured'
 });
 

@@ -5,22 +5,22 @@ const BankAccount = require('../models/BankAccount');
 const BankReconciliation = require('../models/BankReconciliation');
 
 const DEFAULT_ACCOUNTS = [
-    { code: '1000', name: 'Cash on Hand', type: 'asset' },
-    { code: '1010', name: 'Bank', type: 'asset' },
-    { code: '1100', name: 'Accounts Receivable', type: 'asset' },
-    { code: '1200', name: 'Loans Receivable', type: 'asset' },
-    { code: '1300', name: 'Inventory Asset', type: 'asset' },
-    { code: '2000', name: 'Loans Payable', type: 'liability' },
-    { code: '2200', name: 'Accounts Payable', type: 'liability' },
-    { code: '2100', name: 'Tax Payable', type: 'liability' },
-    { code: '3000', name: 'Owner Equity', type: 'equity' },
-    { code: '3900', name: 'Retained Earnings', type: 'equity' },
-    { code: '4000', name: 'Sales Income', type: 'income' },
-    { code: '4100', name: 'Other Income', type: 'income' },
-    { code: '4200', name: 'Foreign Exchange Gain', type: 'income' },
-    { code: '5000', name: 'Operating Expenses', type: 'expense' },
-    { code: '5100', name: 'Cost of Goods Sold', type: 'expense' },
-    { code: '5200', name: 'Foreign Exchange Loss', type: 'expense' }
+    { code: '1000', name: 'Cash on Hand', type: 'asset', cashFlowCategory: 'unclassified' },
+    { code: '1010', name: 'Bank', type: 'asset', cashFlowCategory: 'unclassified' },
+    { code: '1100', name: 'Accounts Receivable', type: 'asset', cashFlowCategory: 'operating' },
+    { code: '1200', name: 'Loans Receivable', type: 'asset', cashFlowCategory: 'investing' },
+    { code: '1300', name: 'Inventory Asset', type: 'asset', cashFlowCategory: 'operating' },
+    { code: '2000', name: 'Loans Payable', type: 'liability', cashFlowCategory: 'financing' },
+    { code: '2200', name: 'Accounts Payable', type: 'liability', cashFlowCategory: 'operating' },
+    { code: '2100', name: 'Tax Payable', type: 'liability', cashFlowCategory: 'operating' },
+    { code: '3000', name: 'Owner Equity', type: 'equity', cashFlowCategory: 'financing' },
+    { code: '3900', name: 'Retained Earnings', type: 'equity', cashFlowCategory: 'financing' },
+    { code: '4000', name: 'Sales Income', type: 'income', cashFlowCategory: 'operating' },
+    { code: '4100', name: 'Other Income', type: 'income', cashFlowCategory: 'operating' },
+    { code: '4200', name: 'Foreign Exchange Gain', type: 'income', cashFlowCategory: 'operating' },
+    { code: '5000', name: 'Operating Expenses', type: 'expense', cashFlowCategory: 'operating' },
+    { code: '5100', name: 'Cost of Goods Sold', type: 'expense', cashFlowCategory: 'operating' },
+    { code: '5200', name: 'Foreign Exchange Loss', type: 'expense', cashFlowCategory: 'operating' }
 ];
 
 const SOURCE_POSTINGS = {
@@ -71,6 +71,10 @@ async function assertPeriodOpen(company, date) {
     if (Number.isNaN(value.getTime())) throw Object.assign(new Error('Accounting date is invalid'), { status: 400 });
     const closedPeriod = await FiscalPeriod.findOne({ company, status: 'closed', startDate: { $lte: value }, endDate: { $gte: value } }).select('_id name').lean();
     if (closedPeriod) throw Object.assign(new Error(`Accounting period "${closedPeriod.name}" is closed`), { status: 423 });
+    const LedgerSession = require('../models/LedgerSession');
+    const day = new Date(value); day.setUTCHours(0, 0, 0, 0); const next = new Date(day); next.setUTCDate(next.getUTCDate() + 1);
+    const closedSession = await LedgerSession.findOne({ company, status: 'closed', date: { $gte: day, $lt: next } }).select('_id date').lean();
+    if (closedSession) throw Object.assign(new Error('The daily ledger session is closed'), { status: 423 });
 }
 
 function buildReversalLines(lines, originalId) {
@@ -179,18 +183,12 @@ async function postReceipt(receipt) {
     if (existing) return existing;
     const accounts = await ensureDefaultAccounts(receipt.company);
     const byCode = new Map(accounts.map(account => [account.code, account]));
-    const amount = Math.round(Number(receipt.totalAmount || 0) * 100) / 100;
-    const taxableSales = Math.max(0, Math.round((Number(receipt.subtotal || 0) - Number(receipt.totalDiscount || 0)) * 100) / 100);
-    const tax = Math.max(0, Math.round(Number(receipt.totalTax || 0) * 100) / 100);
-    const cost = Math.max(0, Math.round(Number(receipt.totalCost || 0) * 100) / 100);
-    const cashCode = receipt.paymentMethod === 'credit' ? '1100' : ['card', 'bank_transfer', 'mobile_money'].includes(receipt.paymentMethod) ? '1010' : '1000';
-    const lines = [];
-    if (amount > 0) lines.push({ accountCode: cashCode, debit: amount, credit: 0, description: `Receipt ${receipt.receiptId}` });
-    if (taxableSales > 0) lines.push({ accountCode: '4000', debit: 0, credit: taxableSales, description: `Receipt ${receipt.receiptId}` });
-    if (tax > 0) lines.push({ accountCode: '2100', debit: 0, credit: tax, description: `Tax on receipt ${receipt.receiptId}` });
-    if (cost > 0) {
-        lines.push({ accountCode: '5100', debit: cost, credit: 0, description: `Cost of goods sold ${receipt.receiptId}` });
-        lines.push({ accountCode: '1300', debit: 0, credit: cost, description: `Inventory relieved ${receipt.receiptId}` });
+    const lines = buildReceiptJournalLines(receipt);
+    const expectedTypes = { '1000': 'asset', '1010': 'asset', '1100': 'asset', '4000': 'income', '5100': 'expense', '1300': 'asset' };
+    for (const line of lines) {
+        const account = byCode.get(line.accountCode);
+        const expectedType = expectedTypes[line.accountCode] || 'liability';
+        if (!account || account.type !== expectedType) throw Object.assign(new Error(`Ledger account ${line.accountCode} is not configured as ${expectedType}`), { status: 400 });
     }
     if (!lines.length) return null;
     const totals = assertBalanced(lines);
@@ -205,6 +203,33 @@ async function postReceipt(receipt) {
         if (err.code === 11000) return JournalEntry.findOne({ company: receipt.company, sourceReceipt: receipt._id });
         throw err;
     }
+}
+
+function buildReceiptJournalLines(receipt) {
+    const amount = Math.round(Number(receipt.totalAmount || 0) * 100) / 100;
+    const inclusiveTax = (receipt.items || []).reduce((sum, item) => sum + (item.taxInclusive ? Number(item.tax || 0) : 0), 0);
+    const taxableSales = Math.max(0, Math.round((Number(receipt.subtotal || 0) - Number(receipt.totalDiscount || 0) - inclusiveTax) * 100) / 100);
+    const tax = Math.max(0, Math.round(Number(receipt.totalTax || 0) * 100) / 100);
+    const cost = Math.max(0, Math.round(Number(receipt.totalCost || 0) * 100) / 100);
+    const cashCode = receipt.paymentMethod === 'credit' ? '1100' : ['card', 'bank_transfer', 'mobile_money'].includes(receipt.paymentMethod) ? '1010' : '1000';
+    const lines = [];
+    if (amount > 0) lines.push({ accountCode: cashCode, debit: amount, credit: 0, description: `Receipt ${receipt.receiptId}` });
+    if (taxableSales > 0) lines.push({ accountCode: '4000', debit: 0, credit: taxableSales, description: `Receipt ${receipt.receiptId}` });
+    const taxByAccount = new Map();
+    for (const item of receipt.items || []) {
+        const itemTax = Number(item.tax || 0);
+        if (itemTax > 0) {
+            const code = String(item.taxAccountCode || '2100').toUpperCase();
+            taxByAccount.set(code, (taxByAccount.get(code) || 0) + itemTax);
+        }
+    }
+    if (!taxByAccount.size && tax > 0) taxByAccount.set('2100', tax);
+    for (const [accountCode, amountForAccount] of taxByAccount) lines.push({ accountCode, debit: 0, credit: Math.round(amountForAccount * 100) / 100, description: `Tax on receipt ${receipt.receiptId}` });
+    if (cost > 0) {
+        lines.push({ accountCode: '5100', debit: cost, credit: 0, description: `Cost of goods sold ${receipt.receiptId}` });
+        lines.push({ accountCode: '1300', debit: 0, credit: cost, description: `Inventory relieved ${receipt.receiptId}` });
+    }
+    return lines;
 }
 
 async function postSalary(salary) {
@@ -250,16 +275,36 @@ async function closeFiscalPeriod({ company, periodId, closedBy, reason }) {
     return { period, closingJournal };
 }
 
-async function reconcileBankStatement({ company, bankAccountId, statementStart, statementEnd, openingBalance, closingBalance, journalEntryIds = [], notes = '', userId }) {
-    const account = await BankAccount.findOne({ _id: bankAccountId, company, isActive: true });
+async function reconcileBankStatement({ company, branchId, bankAccountId, statementStart, statementEnd, openingBalance, closingBalance, journalEntryIds = [], statementLines, notes = '', userId }) {
+    if (!company || !bankAccountId || !Number.isFinite(new Date(statementStart).getTime()) || !Number.isFinite(new Date(statementEnd).getTime()) || new Date(statementEnd) < new Date(statementStart) || !Number.isFinite(Number(openingBalance)) || !Number.isFinite(Number(closingBalance)) || !Array.isArray(journalEntryIds)) throw Object.assign(new Error('Valid company, account, statement dates, balances, and journal selections are required'), { status: 400 });
+    if (statementLines !== undefined && !Array.isArray(statementLines)) throw Object.assign(new Error('Statement lines must be an array'), { status: 400 });
+    if (Array.isArray(statementLines) && statementLines.length > 5000) throw Object.assign(new Error('A reconciliation cannot contain more than 5,000 statement lines'), { status: 400 });
+    const account = await BankAccount.findOne({ _id: bankAccountId, company, ...(branchId ? { branch: branchId } : {}), isActive: true });
     if (!account) throw Object.assign(new Error('Bank account not found'), { status: 404 });
-    const entries = await JournalEntry.find({ _id: { $in: journalEntryIds }, company, status: 'posted', entryDate: { $gte: statementStart, $lte: statementEnd }, 'lines.account': account.ledgerAccount }).select('_id lines');
-    if (entries.length !== journalEntryIds.length) throw Object.assign(new Error('Every selected journal must be posted, in range, and use this bank ledger account'), { status: 400 });
+    const lines = Array.isArray(statementLines) ? statementLines.map(line => ({ date: new Date(line.date), description: String(line.description || '').slice(0, 300), reference: String(line.reference || '').slice(0, 120), amount: Number(line.amount), matchedJournalEntry: line.matchedJournalEntry || null, matchMethod: line.matchMethod === 'manual' ? 'manual' : 'automatic' })) : [];
+    if (lines.some(line => !Number.isFinite(line.date.getTime()) || !Number.isFinite(line.amount) || line.date < statementStart || line.date > statementEnd)) throw Object.assign(new Error('Statement lines must have valid dates inside the statement period and finite amounts'), { status: 400 });
+    const lineEntryIds = lines.map(line => line.matchedJournalEntry).filter(Boolean).map(String);
+    if (new Set(lineEntryIds).size !== lineEntryIds.length) throw Object.assign(new Error('A journal entry cannot be matched to multiple statement lines'), { status: 400 });
+    const selectedIds = [...new Set([...journalEntryIds.map(String), ...lineEntryIds])];
+    const entries = await JournalEntry.find({ _id: { $in: selectedIds }, company, status: 'posted', entryDate: { $gte: statementStart, $lte: statementEnd }, 'lines.account': account.ledgerAccount }).select('_id lines');
+    if (entries.length !== selectedIds.length) throw Object.assign(new Error('Every matched journal must be posted, in range, and use this bank ledger account'), { status: 400 });
+    const entriesById = new Map(entries.map(entry => [String(entry._id), entry]));
+    for (const line of lines.filter(row => row.matchedJournalEntry)) {
+        const entry = entriesById.get(String(line.matchedJournalEntry));
+        if (!entry.entryDate || Math.abs(new Date(entry.entryDate).getTime() - line.date.getTime()) > 86400000) throw Object.assign(new Error('A matched journal must be dated within one day of its statement line'), { status: 400 });
+        const movement = entry.lines.filter(item => String(item.account) === String(account.ledgerAccount)).reduce((sum, item) => sum + Number(item.debit || 0) - Number(item.credit || 0), 0);
+        if (Math.abs(movement - line.amount) >= 0.01) throw Object.assign(new Error('A matched journal amount does not agree with its statement line'), { status: 400 });
+        if (line.matchMethod !== 'manual' && line.reference && entry.reference && line.reference !== entry.reference) throw Object.assign(new Error('A matched journal reference does not agree with its statement line'), { status: 400 });
+    }
     const matchedMovement = Math.round(entries.reduce((sum, entry) => sum + entry.lines.filter(line => String(line.account) === String(account.ledgerAccount)).reduce((value, line) => value + line.debit - line.credit, 0), 0) * 100) / 100;
     const difference = Math.round((Number(closingBalance) - Number(openingBalance) - matchedMovement) * 100) / 100;
-    const reconciliation = await BankReconciliation.findOneAndUpdate({ company, bankAccount: account._id, statementStart, statementEnd }, { $set: { openingBalance, closingBalance, journalEntries: journalEntryIds, matchedMovement, difference, notes, status: Math.abs(difference) < 0.01 ? 'reconciled' : 'draft', reconciledBy: Math.abs(difference) < 0.01 ? userId : null, reconciledAt: Math.abs(difference) < 0.01 ? new Date() : null } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    if (reconciliation.status === 'reconciled') await JournalEntry.updateMany({ _id: { $in: journalEntryIds }, company }, { $set: { reconciledAt: new Date(), reconciliation: reconciliation._id } });
-    return reconciliation;
+    const unmatchedStatementLines = lines.filter(line => !line.matchedJournalEntry).length;
+    const statementMovement = Math.round(lines.reduce((sum, line) => sum + line.amount, 0) * 100) / 100;
+    const statementDifference = statementLines === undefined ? 0 : Math.round((Number(closingBalance) - Number(openingBalance) - statementMovement) * 100) / 100;
+    const reconciled = Math.abs(difference) < 0.01 && Math.abs(statementDifference) < 0.01 && unmatchedStatementLines === 0;
+    const reconciliation = await BankReconciliation.findOneAndUpdate({ company, bankAccount: account._id, statementStart, statementEnd }, { $set: { openingBalance, closingBalance, journalEntries: selectedIds, ...(statementLines === undefined ? {} : { statementLines: lines, statementMovement, statementDifference, unmatchedStatementLines }), matchedMovement, difference, notes, status: reconciled ? 'reconciled' : 'draft', reconciledBy: reconciled ? userId : null, reconciledAt: reconciled ? new Date() : null } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    if (reconciled) await JournalEntry.updateMany({ _id: { $in: selectedIds }, company }, { $set: { reconciledAt: new Date(), reconciliation: reconciliation._id } });
+    return Object.assign(reconciliation, { unmatchedStatementLines, statementMovement, statementDifference });
 }
 
-module.exports = { DEFAULT_ACCOUNTS, SOURCE_POSTINGS, ensureDefaultAccounts, assertBalanced, assertPeriodOpen, buildReversalLines, buildPeriodClosingLines, createJournalEntry, reverseJournalEntry, postAccountingEntry, postReceipt, postSalary, closeFiscalPeriod, reconcileBankStatement };
+module.exports = { DEFAULT_ACCOUNTS, SOURCE_POSTINGS, ensureDefaultAccounts, assertBalanced, assertPeriodOpen, buildReversalLines, buildPeriodClosingLines, buildReceiptJournalLines, createJournalEntry, reverseJournalEntry, postAccountingEntry, postReceipt, postSalary, closeFiscalPeriod, reconcileBankStatement };

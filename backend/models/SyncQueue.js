@@ -37,6 +37,8 @@ const syncQueueSchema = new mongoose.Schema({
     syncedAt: Date,
     error: String,
     conflictReason: { type: String, default: '', maxlength: 1000 },
+    conflictServerSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    conflictServerSnapshotAvailable: { type: Boolean, default: false },
     resolvedAt: { type: Date, default: null },
     resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 

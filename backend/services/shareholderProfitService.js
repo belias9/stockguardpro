@@ -1,5 +1,6 @@
 const Receipt = require('../models/Receipt');
 const { buildCalendarPeriods } = require('./businessIntelligenceService');
+const NET_RECEIPT_SALES = { $max: [0, { $subtract: [{ $subtract: [{ $ifNull: ['$subtotal', '$totalAmount'] }, { $ifNull: ['$totalDiscount', 0] }] }, { $ifNull: ['$totalTax', 0] }] }] };
 
 async function getMonthlyShareholderProfit(company, now = new Date(), requestedMonths = 12) {
     const months = Math.min(36, Math.max(1, Number.parseInt(requestedMonths, 10) || 12));
@@ -9,7 +10,7 @@ async function getMonthlyShareholderProfit(company, now = new Date(), requestedM
     const start = buildCalendarPeriods('month', anchor, timezone).current.start;
     const rows = await Receipt.aggregate([
         { $match: { company: company._id, status: 'finalized', paymentStatus: 'confirmed', createdAt: { $gte: start, $lt: now } } },
-        { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone } }, receipts: { $sum: 1 }, revenue: { $sum: '$totalAmount' }, grossProfit: { $sum: '$totalProfit' } } },
+        { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt', timezone } }, receipts: { $sum: 1 }, revenue: { $sum: NET_RECEIPT_SALES }, grossProfit: { $sum: { $subtract: [NET_RECEIPT_SALES, { $ifNull: ['$totalCost', 0] }] } } } },
         { $sort: { _id: 1 } }
     ]);
     const byMonth = new Map(rows.map(row => [row._id, row]));

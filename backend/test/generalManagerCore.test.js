@@ -20,8 +20,8 @@ describe('generalManagerCore', () => {
         jest.clearAllMocks();
         businessIntelligence.getSnapshot.mockResolvedValue({
             scope: { company: 'company-1', branch: 'branch-1' },
-            current: { start: new Date('2026-01-01'), end: new Date('2026-01-31'), receipts: 8, revenue: 42000, grossProfit: 9000, expenses: 4000, purchaseSpend: 21000, inventory: { items: 20, lowStock: 3, outOfStock: 1 } },
-            comparison: { revenuePercent: -25 }
+            current: { start: new Date('2026-01-01'), end: new Date('2026-01-31'), receipts: 8, revenue: 42000, grossProfit: 9000, grossMarginPercent: 21, discountRatePercent: 2, discounts: 800, expenses: 4000, purchaseSpend: 21000, inventory: { items: 20, lowStock: 3, outOfStock: 1 } },
+            comparison: { revenuePercent: -25, grossProfitPercent: -10, grossMarginPercent: -5, grossMarginPoints: -2.5, discountsPercent: 5, discountRatePoints: 1.2, costOfSalesPercent: 8 }
         });
         businessIntelligence.getFindings.mockResolvedValue([{ kind: 'anomaly', priority: 'high', title: 'Revenue declined', summary: 'Review records.', evidence: [{ label: 'Change', value: -25, source: 'Receipts' }] }, { kind: 'fact', priority: 'medium', title: 'Low-stock items require attention', summary: 'Review replenishment.' }]);
         businessIntelligence.getSalesAnalysis.mockResolvedValue({ byProduct: [{ name: 'Item A' }], byCashier: [{ name: 'Cashier A' }], note: 'Confirmed sales only.' });
@@ -64,6 +64,8 @@ describe('generalManagerCore', () => {
         expect(result.domains.finance).toBeNull();
         expect(result.domains.inventory).toBeNull();
         expect(result.classifications.calculatedStatistics).not.toHaveProperty('confirmedPurchaseSpend');
+        expect(result.classifications.calculatedStatistics).not.toHaveProperty('grossMarginPercent');
+        expect(result.classifications.calculatedStatistics).not.toHaveProperty('discountRatePoints');
         expect(result.businessContext).toBeNull();
         expect(businessIntelligence.getSalesAnalysis).not.toHaveBeenCalled();
         expect(businessContext.getBusinessContext).not.toHaveBeenCalled();

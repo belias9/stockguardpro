@@ -1,6 +1,7 @@
 ﻿const access = {
     canAccess(page) {
         if (!auth.user) return false;
+        if (page === 'ai' && !CONFIG.FEATURES.AI) return false;
 
         const { role } = auth.user;
         const activeRoles = auth.user.activeRoles || [];

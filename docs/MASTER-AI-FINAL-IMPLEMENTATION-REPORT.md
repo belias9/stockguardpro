@@ -2,7 +2,27 @@
 
 ## Verification date
 
-2026-12-04
+2026-12-05
+
+## Follow-up internal implementation pass (2026-12-05)
+
+- Forecasts now calendarize days with no sales before fitting trends and holdout evaluation. Inventory predictions include configured supplier lead-time risk and item-level expiry review signals; these are not batch-level expiry calculations or purchase execution.
+- Forecast backtesting now evaluates the bounded trend method on a chronological holdout and compares its errors with the historical-average baseline. Customer retention periods that have not elapsed are returned as unavailable, not zero retention.
+- Forecast backtesting now also evaluates a weekday-mean candidate using training-window weekdays only and reports holdout error against the average and trend baselines; the candidate is not promoted as a production seasonal model.
+- Equivalent-period KPIs now include discount-rate and gross-margin percentage-point changes, plus a cross-module review signal when revenue growth outpaces gross-profit growth.
+- Financial analysis now reports distinct posted journal-entry counts, customer/supplier subledger balances, financing payables and loans receivable separately. The aging report calculates exact aggregate bucket totals across all entries and limits only the displayed party detail to the 1,000 largest balances.
+- Financial reconciliation now checks approved postable accounting entries for missing linked journals and validates stored debit/credit totals on posted journals; exceptions are surfaced for review without automatic repair.
+- Sales analysis now reconciles finalized, payment-confirmed receipts against posted journal entries and lists missing postings for review. No journal entry is created automatically.
+- Customer analytics now calculate mean recorded lifetime spend and repeat-customer counts from all linked receipt history and produce monthly retention cohorts for customers first recorded in the selected window. Walk-in and unlinked receipts remain outside those metrics.
+- The dashboard now exposes executive/operations/financial report templates, report delivery history, receipt-to-ledger exceptions and posted-ledger figures. Email recipients are validated and configurable; email and WhatsApp sending still require configured providers.
+- Receipt investigations now show a chronological inspection-history timeline with reviewer, status, notes and resolution evidence.
+- Health snapshots now capture database ping latency, queue telemetry errors and oldest pending analysis age. Historical reads require an authenticated platform session with `health.read`, bound the date range and sample count, and return latency/queue trend summaries. The read-only load smoke tool reports latency percentiles, throughput and HTTP status distributions.
+- Sync conflict review now displays the retained local payload and review evidence, and employer queue actions are tenant-scoped across the company or selected branch. Resolution is an audit decision only: it does not replay or overwrite data. Multi-device reconciliation still needs live environment testing.
+- Branch distribution recommendations now compare projected demand with reorder points, safety stock and lead time; expired items are excluded as transfer donors, and near-expiry suggestions are capped by receiving-branch demand before the recorded expiry date.
+- Scheduled report activities now retain compact structured business facts, calculations, predictions and recommendations. The delivery-history screen can expand the generated report content; external delivery still awaits configured providers.
+- Scheduled report controls now run every enabled frequency when schedules coincide, and weekly deduplication uses ISO week keys. CSV/PDF exports now support eight report templates; CSV exports flatten nested evidence, include section/source columns, and neutralize spreadsheet formula injection.
+- Supplier payable aging now uses credit-minus-debit presentation; customer receivables use debit-minus-credit. Receipt query indexes support reconciliation and linked-customer analysis.
+- Added tests for calendarized forecasting, lifetime customer metrics, subledger balance direction and sync conflict scope.
 
 ## Completed in this implementation pass
 
@@ -23,7 +43,7 @@
 - Report endpoints support `template=executive`, `template=operations`, and `template=financial` while preserving the default executive report.
 - New read-only intelligence endpoints expose payroll/workforce component analysis, demand-based branch stock-transfer recommendations, and recurring receipt-investigation analytics. These endpoints never execute payroll, transfers or receipt changes.
 - Forecast output now includes a recorded-revenue minus approved-expense/purchase cash-flow run-rate estimate; credit timing, taxes, payroll, debt and opening balances remain explicitly excluded.
-- Workforce scheduling and task models now support tenant/branch-scoped employee schedules, assigned tasks, due dates, estimated/actual hours and controlled status updates. AI workload analysis reports capacity, utilization and staffing signals without treating them as performance verdicts.
+- Workforce scheduling and task models now support tenant/branch-scoped employee schedules, assigned tasks, due dates, estimated/actual hours and controlled status updates. AI workload analysis reports capacity, utilization over the same horizon as open tasks, prior-window completion counts, on-time completion, estimated versus recorded hours, and staffing signals without treating them as performance verdicts.
 - Payroll settings now support explicitly configured generic tax, employee pension, insurance and overtime rates; statutory deductions remain disabled by default and are labelled as configurable estimates rather than legal/jurisdictional rules.
 - Sales targets now have tenant/branch-period records, employer-controlled configuration and actual-versus-target comparison reporting.
 
@@ -44,13 +64,13 @@
 | Scheduled monitoring/reports | Implemented | Existing cron runs monitoring and now creates idempotent scheduled report activity records when enabled and licensed. |
 | Reports and exports | Implemented | Executive, operations and financial report templates plus CSV/PDF endpoints are available; external delivery is configuration-dependent. |
 | AI settings and permissions | Implemented | Employer-controlled enablement, manager access, automation, thresholds, memory and report schedule settings are tenant-scoped. |
-| Automated tests | Implemented for backend | Full current suite passed: 31 suites and 118 tests. Browser, device and production-like acceptance testing remain manual. |
-| Performance and health | Implemented internally, deployment validation pending | Query indexes, bounded queries, queue health, historical health snapshots and error handling exist; production load testing and external monitoring remain. |
+| Automated tests | Implemented for backend | Latest full Jest suite: 36 suites, 136 tests passed. Browser, device and production-like acceptance testing remain manual. |
+| Performance and health | Internal implementation complete, deployment validation pending | Query indexes, bounded queries, queue health, authenticated 90-day health history, retention, error handling and a read-only load smoke tool exist; production load testing and external monitoring remain. |
 | External integrations | Awaiting configuration | OpenAI, WhatsApp, email, HTTPS/WebAuthn and deployment secrets require operator configuration. |
 
 ## Tests performed
 
-- Backend full Jest suite: 31 test suites passed, 118 tests passed.
+- Backend full Jest suite: 36 test suites passed, 136 tests passed.
 - AI route permission, tenant isolation, business intelligence, prediction, monitoring, queue-related, receipt investigation and accounting tests passed.
 - JavaScript syntax checks passed for changed frontend and backend files.
 
@@ -62,6 +82,7 @@
 - Run load tests against production-like MongoDB data volumes.
 - Configure and verify external AI, email, WhatsApp, HTTPS/WebAuthn and backup services.
 - Obtain qualified-accountant review of financial outputs and payroll policy review.
+- Configure external delivery providers and verify real email/WhatsApp delivery; queued history alone does not prove provider delivery.
 
 ## Safety boundaries
 

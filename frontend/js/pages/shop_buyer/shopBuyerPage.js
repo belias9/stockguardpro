@@ -23,6 +23,8 @@
                 { key: 'totalCost', label: 'Cost', format: v => ui.formatCurrency(v) },
                 { key: 'status', label: 'Status', format: v => ui.statusBadge(v) },
                 { key: 'purchaseDate', label: 'Date', format: v => ui.formatDate(v) },
+                { key: 'expectedDeliveryDate', label: 'Expected delivery', format: v => v ? ui.formatDate(v) : 'Not scheduled' },
+                { key: 'deliveryStatus', label: 'Delivery', format: v => ui.statusBadge(v || 'not_scheduled') },
                 { key: 'receiptImageUrl', label: 'Purchase receipt', format: (v, row) => v ? `<a href="${utils.escapeHtml(v)}" target="_blank" rel="noopener"><img src="${utils.escapeHtml(v)}" alt="Purchase receipt" style="max-width:90px;max-height:70px;object-fit:contain;border-radius:4px"></a>` : 'Missing' }
             ];
             c.innerHTML = ui.generateTable(headers, this.preRecords, { actions: [{ icon: 'fa-times', title: 'Cancel pending purchase', class: 'text-danger', condition: r => r.status === 'pending', handler: 'pageShopBuyer.cancel' }] });
@@ -37,6 +39,7 @@
             <form id="sb-form">
                 <div class="form-group"><label>Warehouse *</label><select id="sb-wh" required>${whs.map(w => `<option value="${w._id}">${w.name}</option>`).join('')}</select></div>
                 <div class="form-group"><label>Supplier</label><input type="text" id="sb-supp"></div>
+                <div class="form-group"><label>Expected delivery date</label><input type="date" id="sb-expected-delivery"><small>Optional. Add this to track supplier delivery timing.</small></div>
                 <div id="sb-items">
                     <div class="sb-item grid-4 gap-2 mb-2">
                         <div class="form-group"><label>Code</label><input type="text" class="p-code"></div>
@@ -93,7 +96,7 @@
         try {
             const receiptImageUrl = await utils.readImageFile('sb-img');
             if (!receiptImageUrl) { ui.showToast('warning', 'Receipt required', 'Take or choose a receipt photo'); return; }
-            await preRecordApi.create({ warehouseId: document.getElementById('sb-wh').value, items, receiptImageUrl, supplier: { name: document.getElementById('sb-supp').value } });
+            await preRecordApi.create({ warehouseId: document.getElementById('sb-wh').value, items, receiptImageUrl, expectedDeliveryDate: document.getElementById('sb-expected-delivery').value || null, supplier: { name: document.getElementById('sb-supp').value } });
             ui.closeModal(); ui.showToast('success', 'Created', 'Purchase recorded'); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }

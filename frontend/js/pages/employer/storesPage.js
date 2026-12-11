@@ -2,7 +2,8 @@ class StoresPage {
     constructor() { this.stores = []; this.branches = []; }
 
     async render(container) {
-        container.innerHTML = `<div class="card"><div class="card-header"><h3><i class="fas fa-store"></i> Stores</h3><button class="btn btn-primary" onclick="pageStores.showCreate()"><i class="fas fa-plus"></i> Add Store</button></div><div class="card-body"><p>Stores are separate stock locations from warehouses. Each store has its own inventory.</p><div id="stores-table">${ui.loader()}</div></div></div>`;
+        this.inventoryLocked = await inventoryModeGuard.isLocked();
+        container.innerHTML = `${inventoryModeGuard.notice(this.inventoryLocked)}<div class="card"><div class="card-header"><h3><i class="fas fa-store"></i> Stores</h3><button class="btn btn-primary" onclick="pageStores.showCreate()"><i class="fas fa-plus"></i> Add Store</button></div><div class="card-body"><p>Stores are separate stock locations from warehouses. Each store has its own inventory.</p><div id="stores-table">${ui.loader()}</div></div></div>`;
         try {
             const [stores, branches] = await Promise.all([storesApi.list({}), branchesApi.list()]);
             this.stores = stores.stores || [];
@@ -25,7 +26,7 @@ class StoresPage {
             { icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageStores.edit' },
             { icon: 'fa-ban', title: 'Deactivate', class: 'text-danger', condition: row => row.isActive, handler: 'pageStores.deactivate' }
         ];
-        container.innerHTML = ui.generateTable(headers, this.stores, { actions });
+        container.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.stores, { actions }), this.inventoryLocked);
     }
 
     showCreate() { this.showForm(null); }

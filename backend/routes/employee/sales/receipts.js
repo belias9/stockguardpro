@@ -4,6 +4,7 @@
  */
 const express = require('express');
 const router = express.Router();
+const { isEnabled } = require('../../../config/featureAvailability');
 const { body, validationResult } = require('express-validator');
 const { protect, authorizeFunction, authorizeTask } = require('../../../middleware/auth');
 const receiptService = require('../../../services/receiptService');
@@ -71,6 +72,10 @@ router.put('/:id/cancel', authorizeFunction('sales', 'manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.post('/:id/refund-request', authorizeFunction('sales', 'manager', 'cashier'), async (req, res, next) => { try { res.status(201).json({ success: true, refund: await receiptService.requestRefund(req, req.params.id, req.body) }); } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); } });
+router.put('/:id/refund-approve', authorizeFunction('manager'), async (req, res, next) => { try { res.json({ success: true, refund: await receiptService.approveRefund(req, req.params.id) }); } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); } });
+router.put('/:id/refund-confirm-return', authorizeFunction('manager'), async (req, res, next) => { try { res.json({ success: true, refund: await receiptService.confirmRefundReturn(req, req.params.id) }); } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); } });
+
 // PUT /price-approval/:approvalId/approve — Manager, Employer
 router.put('/price-approval/:approvalId/approve', authorizeFunction('manager'), async (req, res, next) => {
     try { res.json({ success: true, approval: await receiptService.approveBelowPrice(req, req.params.approvalId) }); }
@@ -84,6 +89,7 @@ router.put('/price-approval/:approvalId/reject', authorizeFunction('manager'), [
 
 router.post('/:id/send-whatsapp', protect, async (req, res, next) => {
     try {
+        if (!isEnabled('whatsapp')) return res.status(404).json({ success: false, error: 'WhatsApp is temporarily disabled' });
         const receipt = await Receipt.findOne({ _id: req.params.id, company: req.user.company });
         if (!receipt) return res.status(404).json({ success: false, error: 'Receipt not found' });
         if (req.user.role !== 'employer' && receipt.branch.toString() !== req.user.branch.toString()) return res.status(403).json({ success: false, error: 'Not authorized for this branch' });
@@ -120,7 +126,7 @@ router.get('/:id/print', protect, async (req, res, next) => {
         const safeLogo = /^\/uploads\/logos\/[\w.-]+$/.test(logo) || /^https:\/\//i.test(logo) ? escapeHtml(logo) : '';
         
         const language = String(req.query.language || 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en';
-        const labels = language === 'fr' ? { receipt: 'Reçu', date: 'Date', customer: 'Client', time: 'Heure', phone: 'Téléphone', store: 'Magasin', soldBy: 'Vendeur', payment: 'Paiement', description: 'Description', qty: 'Qté', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', discount: 'Remise', tax: 'Taxe', customerSignature: 'Signature du client', sellerSignature: 'Signature du vendeur', print: 'Imprimer le reçu', thanks: 'Merci pour votre achat !' } : { receipt: 'Receipt', date: 'Date', customer: 'Customer', time: 'Time', phone: 'Phone', store: 'Store', soldBy: 'Sold By', payment: 'Payment', description: 'Description', qty: 'Qty', unitPrice: 'Unit Price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', customerSignature: 'Customer Signature', sellerSignature: 'Seller Signature', print: 'Print Receipt', thanks: 'Thank you for your business!' };
+        const labels = language === 'fr' ? { receipt: 'Reçu', date: 'Date', customer: 'Client', time: 'Heure', phone: 'Téléphone', store: 'Magasin', soldBy: 'Vendeur', payment: 'Paiement', description: 'Description', qty: 'Qté', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', discount: 'Remise', tax: 'Taxe', includedTax: 'Taxe incluse dans le prix', addedTax: 'Taxe ajoutée', customerSignature: 'Signature du client', sellerSignature: 'Signature du vendeur', print: 'Imprimer le reçu', thanks: 'Merci pour votre achat !' } : { receipt: 'Receipt', date: 'Date', customer: 'Customer', time: 'Time', phone: 'Phone', store: 'Store', soldBy: 'Sold By', payment: 'Payment', description: 'Description', qty: 'Qty', unitPrice: 'Unit Price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', includedTax: 'Tax included in price', addedTax: 'Tax added', customerSignature: 'Customer Signature', sellerSignature: 'Seller Signature', print: 'Print Receipt', thanks: 'Thank you for your business!' };
         const html = `<!DOCTYPE html><html lang="${language}"><head><title>${escapeHtml(receipt.receiptId)}</title>
         <style>
             body{font-family:Arial,sans-serif;max-width:480px;margin:20px auto;padding:20px;font-size:12px;color:#222}
@@ -177,7 +183,8 @@ router.get('/:id/print', protect, async (req, res, next) => {
         <div class="totals">
             <div class="total-row"><span>${labels.subtotal}:</span><span>${(receipt.subtotal || 0).toLocaleString()}</span></div>
             ${tpl.showDiscount !== false && receipt.totalDiscount > 0 ? `<div class="total-row"><span>${labels.discount}:</span><span>-${(receipt.totalDiscount || 0).toLocaleString()}</span></div>` : ''}
-            ${tpl.showTax !== false ? `<div class="total-row"><span>${labels.tax}:</span><span>${(receipt.totalTax || 0).toLocaleString()}</span></div>` : ''}
+            ${tpl.showTax !== false && (receipt.items || []).some(item => item.taxInclusive && item.tax > 0) ? `<div class="total-row"><span>${labels.includedTax}:</span><span>${(receipt.items || []).reduce((sum, item) => sum + (item.taxInclusive ? Number(item.tax || 0) : 0), 0).toLocaleString()}</span></div>` : ''}
+            ${tpl.showTax !== false && (receipt.items || []).some(item => !item.taxInclusive && item.tax > 0) ? `<div class="total-row"><span>${labels.addedTax}:</span><span>${(receipt.items || []).reduce((sum, item) => sum + (!item.taxInclusive ? Number(item.tax || 0) : 0), 0).toLocaleString()}</span></div>` : ''}
             <div class="total-row grand-total"><span>TOTAL:</span><span>${(receipt.totalAmount || 0).toLocaleString()} XAF</span></div>
         </div>
         

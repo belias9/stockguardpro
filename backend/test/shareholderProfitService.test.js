@@ -20,6 +20,10 @@ describe('monthly shareholder profit estimates', () => {
         expect(Receipt.aggregate).toHaveBeenCalledWith(expect.arrayContaining([
             { $match: expect.objectContaining({ company: 'company-1', status: 'finalized', paymentStatus: 'confirmed' }) }
         ]));
+        const pipeline = Receipt.aggregate.mock.calls[0][0];
+        const group = pipeline.find(stage => stage.$group)?.$group;
+        expect(group.revenue.$sum).toHaveProperty('$max');
+        expect(group.grossProfit.$sum).toHaveProperty('$subtract');
         expect(result.months).toHaveLength(12);
         expect(result.months.at(-2)).toMatchObject({ month: '2026-10', revenue: 50000, grossProfit: 10000 });
         expect(result.shareholders[0].monthly.at(-2)).toEqual({ month: '2026-10', estimatedGrossProfitShare: 2500 });

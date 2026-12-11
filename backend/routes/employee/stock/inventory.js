@@ -55,7 +55,12 @@ router.get('/options', authorizeFunction('stock', 'manager'), async (req, res, n
 router.get('/store-options', authorizeTask('receipts.create', 'sales', 'manager'), async (req, res, next) => {
     try {
         const scope = { company: req.user.company, isActive: true };
-        if (req.user.role !== 'employer') scope.branch = req.user.branch;
+        if (req.query.branchId) {
+            const Branch = require('../../../models/Branch');
+            const branch = await Branch.findOne({ _id: req.query.branchId, company: req.user.company, isActive: true }).select('_id').lean();
+            if (!branch) return res.status(400).json({ success: false, error: 'Selected branch is not active' });
+            scope.branch = branch._id;
+        } else if (req.user.role !== 'employer') scope.branch = req.user.branch;
         const stores = await Store.find(scope).select('_id name code branch').sort({ name: 1 });
         res.json({ success: true, stores });
     } catch (err) { next(err); }

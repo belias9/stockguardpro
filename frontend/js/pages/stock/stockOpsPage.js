@@ -3,7 +3,9 @@
     canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager') || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true); }
     async render(container) {
         const canOperate = this.canOperateStock();
+        this.inventoryLocked = await inventoryModeGuard.isLocked();
         container.innerHTML = `
+            ${inventoryModeGuard.notice(this.inventoryLocked)}
             <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-file-import"></i> Pending Purchase Records</h3></div><div class="card-body">${canOperate ? `<div id="pre-record-table">${ui.loader()}</div>` : '<p class="text-secondary">Stock Personnel can view inventory. Main Stock Personnel, designated by the Employer, confirm purchases and enter stock.</p>'}</div></div>
             <div class="card mb-4">
                 <div class="card-header">
@@ -31,6 +33,8 @@
         const p = this.preRecords?.[i]; if (!p) return;
         const content = `<p>Enter or confirm quantities for ${p.preRecordId}. Take item photos if needed.</p>
             ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPEG, PNG, or WebP photo; maximum 800 KB.</small></div>`).join('')}
+            <div class="form-group"><label>Delivery quality check</label><select id="confirm-delivery-quality"><option value="unknown">Not assessed</option><option value="acceptable">Acceptable</option><option value="issues">Issues found</option></select></div>
+            <div class="form-group"><label>Delivery quality notes</label><textarea id="confirm-delivery-quality-notes" maxlength="1000" placeholder="Optional: note damage, shortages, or quality concerns"></textarea></div>
             <div class="form-group"><label>Confirmation notes</label><textarea id="confirm-notes"></textarea></div>`;
         const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.submitConfirmPreRecord(${i})">Confirm and enter stock</button>`;
         ui.showModal('Confirm purchase', content, footer);
@@ -43,7 +47,7 @@
                 const imageUrl = await utils.readImageFile(`confirm-photo-${index}`);
                 if (imageUrl) itemImages.push({ index, imageUrl });
             }
-            await preRecordApi.confirm(p._id, { notes: document.getElementById('confirm-notes')?.value || '', itemImages });
+            await preRecordApi.confirm(p._id, { notes: document.getElementById('confirm-notes')?.value || '', deliveryQuality: document.getElementById('confirm-delivery-quality')?.value || 'unknown', deliveryQualityNotes: document.getElementById('confirm-delivery-quality-notes')?.value || '', itemImages });
             ui.closeModal(); ui.showToast('success', 'Entered', 'Purchase added to inventory'); this.loadPreRecords(); this.load();
         } catch (err) { ui.showToast('error', 'Cannot confirm', err.message); }
     }
@@ -76,7 +80,7 @@
             { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
         ];
         const actions = this.canOperateStock() ? [{ icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageStockOps.showAdjust' }] : [];
-        c.innerHTML = ui.generateTable(headers, this.items, { actions });
+        c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.items, { actions }), this.inventoryLocked);
     }
     async showCreate() {
         const locationRes = await inventoryApi.options();

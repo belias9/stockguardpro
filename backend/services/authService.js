@@ -106,6 +106,9 @@ async function userLogin(req, { email, password, companyId }) {
     if (user.accountClosed) {
         throw { status: 403, message: 'Account is closed. Contact your employer.' };
     }
+    if (user.emailVerified === false) {
+        throw { status: 403, message: 'Confirm your email before signing in', code: 'EMAIL_VERIFICATION_REQUIRED' };
+    }
 
     if (user.isLocked()) {
         const minutesLeft = Math.ceil((user.lockUntil - Date.now()) / 60000);
@@ -158,7 +161,7 @@ async function userLogin(req, { email, password, companyId }) {
     const Branch = require('../models/Branch');
     const Warehouse = require('../models/Warehouse');
     const [managedBranches, managedWarehouses] = await Promise.all([
-        Branch.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+        Branch.find({ company: user.company, isActive: true, $or: [{ manager: user._id }, { _id: { $in: user.managedBranches || [] } }] }).select('name code').lean(),
         Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
     ]);
 
@@ -231,12 +234,12 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     const employer = await User.create({
         company: company._id, role: 'employer',
         firstName: 'Admin', lastName: 'User',
-        email, phone, password
+        email, phone, password, emailVerified: false
     });
     company.primaryEmployer = employer._id;
     await company.save();
 
-    const tokens = await generateTokens(employer);
+    await sendVerificationCode(req, employer._id);
 
     await auditHelper.log(req, {
         action: 'LOGIN',
@@ -248,10 +251,68 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     });
 
     return {
-        ...tokens,
+        verificationRequired: true,
+        message: 'Company created. Enter the verification code sent to the email address before signing in.',
         company: { id: company._id, name: company.name, email: company.email },
         user: { id: employer._id, firstName: employer.firstName, lastName: employer.lastName, role: employer.role }
     };
+}
+
+async function verifyCaptcha(req, token) {
+    if (process.env.REQUIRE_CAPTCHA !== 'true') return true;
+    const secret = process.env.CAPTCHA_SECRET_KEY;
+    const sitekey = process.env.CAPTCHA_SITE_KEY;
+    const provider = String(process.env.CAPTCHA_PROVIDER || 'hcaptcha').toLowerCase();
+    const verifyUrl = process.env.CAPTCHA_VERIFY_URL || 'https://api.hcaptcha.com/siteverify';
+    if (!secret || !sitekey || !token) throw { status: 503, message: 'CAPTCHA is not configured. Add the hCaptcha keys before enabling registration.' };
+    try {
+        const body = new URLSearchParams({ secret, response: String(token) });
+        if (provider === 'hcaptcha') body.set('sitekey', sitekey);
+        if (req.ip) body.set('remoteip', req.ip);
+        const response = await fetch(verifyUrl, { method: 'POST', body, signal: AbortSignal.timeout(10000) });
+        const result = await response.json();
+        if (!response.ok || result?.success !== true) throw { status: 400, message: 'CAPTCHA verification failed. Please try again.' };
+        return true;
+    } catch (error) {
+        if (error?.status) throw error;
+        throw { status: 503, message: 'CAPTCHA verification is temporarily unavailable. Please try again.' };
+    }
+}
+
+async function sendVerificationCode(req, userId) {
+    const emailService = require('../utils/emailService');
+    const crypto = require('crypto');
+    const user = await User.findById(userId).select('+verificationCode +verificationCodeExpires');
+    if (!user) throw { status: 404, message: 'User not found' };
+    if (user.emailVerified) return { success: true, message: 'Email already verified' };
+    const code = String(crypto.randomInt(100000, 1000000));
+    user.verificationCode = crypto.createHash('sha256').update(code).digest('hex');
+    user.verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+    const company = await Company.findById(user.company).select('name').lean();
+    const companyName = company?.name || 'your company';
+    await emailService.send({
+        to: user.email,
+        subject: 'StockGuardPro — Your email confirmation code',
+        html: `<!doctype html><html><body style="margin:0;background:#f4f7fb;font-family:Arial,sans-serif;color:#172033"><div style="max-width:560px;margin:32px auto;background:#fff;border:1px solid #e4e9f2;border-radius:14px;overflow:hidden"><div style="padding:24px;background:#123b62;color:#fff"><h1 style="margin:0;font-size:22px">StockGuardPro</h1><p style="margin:8px 0 0;color:#dbeafe">Secure company operations</p></div><div style="padding:30px"><p>Hello ${String(user.firstName || 'there').replace(/[&<>"']/g, '')},</p><p>Confirm the email address for <strong>${String(companyName).replace(/[&<>"']/g, '')}</strong> using the code below:</p><div style="margin:28px 0;padding:18px;text-align:center;background:#eef5ff;border:1px dashed #3778b8;border-radius:10px"><div style="font-size:12px;text-transform:uppercase;letter-spacing:2px;color:#52657d">Confirmation code</div><div style="margin-top:8px;font-size:36px;font-weight:700;letter-spacing:10px;color:#123b62">${code}</div></div><p style="color:#52657d">This code expires in 15 minutes and can be used once. If you did not start this registration, you can ignore this email.</p><p style="margin-top:28px">Thank you,<br><strong>The StockGuardPro team</strong></p></div></div></body></html>`,
+        text: `Hello ${user.firstName || 'there'},\n\nYour StockGuardPro confirmation code for ${companyName} is: ${code}\n\nThis code expires in 15 minutes and can be used once. If you did not start this registration, ignore this email.`
+    });
+    return { success: true, message: 'Verification code sent' };
+}
+
+async function verifyEmailCode(req, email, code) {
+    const crypto = require('crypto');
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    const hashedCode = crypto.createHash('sha256').update(String(code || '').trim()).digest('hex');
+    const user = await User.findOne({ email: normalizedEmail, verificationCode: hashedCode, verificationCodeExpires: { $gt: Date.now() } }).select('+verificationCode +verificationCodeExpires');
+    if (!user) throw { status: 400, message: 'Invalid or expired verification code' };
+    user.emailVerified = true;
+    user.verificationCode = undefined;
+    user.verificationCodeExpires = undefined;
+    user.verificationToken = undefined;
+    user.verificationTokenExpires = undefined;
+    await user.save();
+    return { success: true, message: 'Email verified successfully' };
 }
 
 async function fingerprintVerify(req, { fingerprintTemplate, deviceId, companyId, employeeId }) {
@@ -454,6 +515,7 @@ module.exports = {
     userLogin,
     refreshToken,
     registerCompany,
+    verifyCaptcha,
     fingerprintVerify,
     generateTokens,
     // New:
@@ -461,5 +523,7 @@ module.exports = {
     resetPassword,
     changePassword,
     sendVerificationEmail,
+    sendVerificationCode,
+    verifyEmailCode,
     verifyEmail
 };

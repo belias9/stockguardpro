@@ -1,6 +1,14 @@
+jest.mock('../models/Inventory', () => ({ aggregate: jest.fn(), find: jest.fn() }));
+jest.mock('../models/Receipt', () => ({ aggregate: jest.fn() }));
+jest.mock('../models/PreRecord', () => ({ aggregate: jest.fn() }));
+
 const { percentChange, getFindings, scopeFor, buildCalendarPeriods } = require('../services/businessIntelligenceService');
 const aiService = require('../services/aiService');
 const aiAnalysisQueue = require('../services/aiAnalysisQueueService');
+const Inventory = require('../models/Inventory');
+const Receipt = require('../models/Receipt');
+const PreRecord = require('../models/PreRecord');
+const { getStockDistributionAnalysis, getInventoryAnalysis } = require('../services/businessIntelligenceService');
 
 describe('business intelligence safety calculations', () => {
     test('compares equivalent periods without inventing a baseline', () => {
@@ -65,6 +73,73 @@ describe('business intelligence safety calculations', () => {
         expect(finding).toMatchObject({ kind: 'anomaly', priority: 'medium' });
         expect(finding.summary).toMatch(/does not establish a cause/);
         expect(finding.evidence).toHaveLength(2);
+    });
+
+    test('recorded operating result decline includes source-period evidence and states its limits', async () => {
+        const findings = await getFindings({}, {
+            current: { revenue: 1000, grossProfit: 300, expenses: 250, approvedOtherIncome: 0, recordedNetResult: 50, inventory: { outOfStock: 0, lowStock: 0 } },
+            comparison: { revenuePercent: 5, grossProfitPercent: 10, recordedNetResultPercent: -40 }
+        });
+        const finding = findings.find(row => row.title === 'Recorded operating result declined materially');
+        expect(finding).toMatchObject({ kind: 'anomaly', priority: 'high' });
+        expect(finding.evidence).toEqual(expect.arrayContaining([expect.objectContaining({ label: 'Current recorded result', value: 50 })]));
+        expect(finding.summary).toContain('incomplete postings');
+    });
+
+    test('explains when gross profit falls behind revenue growth', async () => {
+        const findings = await getFindings({}, {
+            current: { revenue: 1200, grossProfit: 180, grossMarginPercent: 15, inventory: { outOfStock: 0, lowStock: 0 } },
+            comparison: { revenuePercent: 20, grossProfitPercent: -5, grossMarginPoints: -3.95 }
+        });
+        const finding = findings.find(row => row.title === 'Gross profit is not keeping pace with revenue');
+        expect(finding).toMatchObject({ kind: 'anomaly', priority: 'high' });
+        expect(finding.summary).toMatch(/does not establish a cause/);
+        expect(finding.evidence.map(item => item.label)).toContain('Gross-margin point change');
+    });
+
+    test('stock distribution respects lead-time buffers and limits near-expiry transfers to recipient demand', async () => {
+        const soonExpiry = new Date(Date.now() + 10 * 86400000);
+        const expired = new Date(Date.now() - 86400000);
+        Inventory.aggregate.mockResolvedValueOnce([
+            { _id: { branch: 'donor', itemCode: 'MILK', itemName: 'Milk' }, quantity: 50, reorderPoint: 5, safetyStock: 2, leadTimeDays: 5, expiryDates: [soonExpiry] },
+            { _id: { branch: 'receiver', itemCode: 'MILK', itemName: 'Milk' }, quantity: 1, reorderPoint: 5, safetyStock: 2, leadTimeDays: 7, expiryDates: [null] },
+            { _id: { branch: 'expired-donor', itemCode: 'MILK', itemName: 'Milk' }, quantity: 100, reorderPoint: 0, safetyStock: 0, leadTimeDays: 0, expiryDates: [expired] }
+        ]);
+        Receipt.aggregate.mockResolvedValueOnce([
+            { _id: { branch: 'donor', itemCode: 'MILK' }, unitsSold: 20 },
+            { _id: { branch: 'receiver', itemCode: 'MILK' }, unitsSold: 100 },
+            { _id: { branch: 'expired-donor', itemCode: 'MILK' }, unitsSold: 0 }
+        ]);
+        const result = await getStockDistributionAnalysis({ user: { company: 'company-1' } }, 30);
+        expect(result.recommendations).toHaveLength(1);
+        expect(result.recommendations[0]).toMatchObject({ fromBranch: 'donor', toBranch: 'receiver', suggestedQuantity: 22, expiryStatus: 'expiring_soon' });
+        expect(result.recommendations[0].reason).toMatch(/before the item-level expiry/);
+        expect(result.items[0].branches.find(row => row.branch === 'expired-donor')).toMatchObject({ expiredQuantity: 100, sellableQuantity: 0, surplus: 0 });
+        expect(Inventory.aggregate.mock.calls[0][0][0].$match).toMatchObject({ company: 'company-1', isActive: true });
+    });
+
+    test('expired branch stock does not cover another branch demand or qualify for transfer', async () => {
+        Inventory.aggregate.mockResolvedValueOnce([
+            { _id: { branch: 'donor', itemCode: 'RICE', itemName: 'Rice' }, quantity: 20, reorderPoint: 0, safetyStock: 0, leadTimeDays: 0, expiryLots: [{ date: null, quantity: 20 }] },
+            { _id: { branch: 'receiver', itemCode: 'RICE', itemName: 'Rice' }, quantity: 15, reorderPoint: 10, safetyStock: 0, leadTimeDays: 0, expiryLots: [{ date: new Date(Date.now() - 86400000), quantity: 15 }] }
+        ]);
+        Receipt.aggregate.mockResolvedValueOnce([]);
+        const result = await getStockDistributionAnalysis({ user: { company: 'company-1' } }, 30);
+        const receiver = result.items[0].branches.find(row => row.branch === 'receiver');
+        expect(receiver).toMatchObject({ quantity: 15, expiredQuantity: 15, sellableQuantity: 0, shortage: 10 });
+        expect(receiver.remainingShortage).toBe(0);
+        expect(result.recommendations).toMatchObject([expect.objectContaining({ fromBranch: 'donor', toBranch: 'receiver', suggestedQuantity: 10 })]);
+    });
+
+    test('expired item records are excluded from sellable stock and days of cover', async () => {
+        const item = { _id: 'expired-1', itemCode: 'MILK', name: 'Milk', quantity: 50, reorderPoint: 5, unitCost: 2, expiryDate: new Date(Date.now() - 86400000) };
+        Inventory.find.mockReturnValue({ select: jest.fn().mockReturnThis(), sort: jest.fn().mockReturnThis(), limit: jest.fn().mockReturnThis(), lean: jest.fn().mockResolvedValue([item]) });
+        Receipt.aggregate.mockResolvedValueOnce([{ _id: 'expired-1', units: 30 }]);
+        Inventory.aggregate.mockResolvedValueOnce([]);
+        PreRecord.aggregate.mockResolvedValueOnce([]);
+        const result = await getInventoryAnalysis({ user: { company: 'company-1', role: 'employer' }, branch: null }, 30);
+        expect(result.outOfStock).toEqual([expect.objectContaining({ itemCode: 'MILK', quantity: 50, expiredQuantity: 50, sellableQuantity: 0, daysRemaining: 0, expiryStatus: 'expired' })]);
+        expect(result.note).toMatch(/batch quantities cannot be separated/);
     });
 
     test('provider failure never prevents a deterministic explanation fallback', async () => {

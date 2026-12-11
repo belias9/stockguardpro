@@ -1,0 +1,10 @@
+{
+  "name": "StockGuardPro Core ERP",
+  "short_name": "StockGuardPro",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1e3a8a",
+  "description": "StockGuardPro core inventory, sales, workforce and accounting application",
+  "icons": []
+}

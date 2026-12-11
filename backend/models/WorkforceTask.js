@@ -16,4 +16,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 
 schema.index({ company: 1, branch: 1, status: 1, dueAt: 1 });
+schema.index({ company: 1, branch: 1, status: 1, completedAt: 1 });
 module.exports = mongoose.model('WorkforceTask', schema);

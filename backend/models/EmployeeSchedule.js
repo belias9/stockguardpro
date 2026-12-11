@@ -14,4 +14,5 @@ const schema = new mongoose.Schema({
 }, { timestamps: true });
 
 schema.index({ company: 1, branch: 1, employee: 1, weekday: 1, activeFrom: 1 });
+schema.index({ company: 1, branch: 1, isActive: 1, activeFrom: 1, activeUntil: 1 });
 module.exports = mongoose.model('EmployeeSchedule', schema);

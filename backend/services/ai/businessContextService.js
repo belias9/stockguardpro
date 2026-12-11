@@ -10,6 +10,8 @@ const AIMemory = require('../../models/AIMemory');
 const { scopeFor } = require('../businessIntelligenceService');
 
 const idOf = value => value == null ? null : String(value);
+const NET_RECEIPT_SALES = { $max: [0, { $subtract: [{ $subtract: [{ $ifNull: ['$subtotal', '$totalAmount'] }, { $ifNull: ['$totalDiscount', 0] }] }, { $ifNull: ['$totalTax', 0] }] }] };
+const RECEIPT_GROSS_PROFIT = { $subtract: [NET_RECEIPT_SALES, { $ifNull: ['$totalCost', 0] }] };
 
 async function getBusinessContext(req, { days = 30 } = {}) {
     const parsedDays = Number.parseInt(days, 10);
@@ -43,7 +45,7 @@ async function getBusinessContext(req, { days = 30 } = {}) {
         ]),
         Receipt.aggregate([
             { $match: { ...scope, status: 'finalized', paymentStatus: 'confirmed', createdAt: { $gte: start, $lt: end } } },
-            { $group: { _id: '$branch', receipts: { $sum: 1 }, revenue: { $sum: '$totalAmount' }, grossProfit: { $sum: '$totalProfit' } } },
+            { $group: { _id: '$branch', receipts: { $sum: 1 }, revenue: { $sum: NET_RECEIPT_SALES }, grossProfit: { $sum: RECEIPT_GROSS_PROFIT } } },
             { $sort: { revenue: -1 } }, { $limit: 200 }
         ]),
         PreRecord.aggregate([

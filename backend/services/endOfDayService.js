@@ -40,12 +40,12 @@ async function generateBranchReport(company, branch, dateText, start, end) {
     const [pres, inv, receipts, attendees, employees, withdrawals, incomingWithdrawals, sessions] = await Promise.all([
         PreRecord.find({ ...base, purchaseDate: { $gte: start, $lt: end } }).select('preRecordId buyerName totalItems totalCost status'),
         Inventory.find({ ...base, isActive: true }).select('name itemCode quantity reorderPoint locationType warehouse store').populate('warehouse', 'name').populate('store', 'name'),
-        Receipt.find({ ...base, createdAt: { $gte: start, $lt: end }, status: { $nin: ['cancelled', 'refunded'] } }).select('receiptId customer.name totalAmount totalCost totalProfit paymentStatus soldByName createdAt'),
+        Receipt.find({ ...base, createdAt: { $gte: start, $lt: end }, status: { $nin: ['cancelled', 'refunded'] } }).select('receiptId customer.name subtotal totalDiscount totalTax totalAmount totalCost paymentStatus soldBy soldByName createdAt'),
         Attendance.find({ ...base, date: { $gte: start, $lt: end } }).select('status employee'),
         User.countDocuments({ ...base, role: 'employee', isActive: true, accountClosed: false }),
         Withdrawal.find({ company: company._id, sourceBranch: branch._id }).select('status totalCost createdAt updatedAt'),
         Withdrawal.find({ company: company._id, destinationBranch: branch._id, createdAt: { $gte: start, $lt: end } }).select('status updatedAt'),
-        CashierSession.find({ ...base, date: { $gte: start, $lt: end } }).select('cashierName transactions totals')
+        CashierSession.find({ ...base, date: { $gte: start, $lt: end } }).select('cashier cashierName transactions totals')
     ]);
     const confirmedReceipts = receipts.filter(r => r.paymentStatus === 'confirmed');
     const low = inv.filter(i => i.quantity <= i.reorderPoint);
@@ -60,12 +60,16 @@ async function generateBranchReport(company, branch, dateText, start, end) {
     const bought = { totalPreRecords: pres.length, confirmed: pres.filter(p=>p.status==='confirmed').length, pending: pres.filter(p=>p.status==='pending').length, rejected: pres.filter(p=>p.status==='rejected').length, totalCost: pres.filter(p=>p.status==='confirmed').reduce((n,p)=>n+(p.totalCost||0),0), items: pres.map(p=>({ preRecordId:p.preRecordId, buyerName:p.buyerName, itemCount:p.totalItems, totalCost:p.totalCost, status:p.status })) };
     const totalReceived = confirmedReceipts.reduce((n,r)=>n+(r.totalAmount||0),0);
     const totalCost = confirmedReceipts.reduce((n,r)=>n+(r.totalCost||0),0);
-    const totalProfit = confirmedReceipts.reduce((n,r)=>n+(r.totalProfit||0),0);
+    const netSales = receipt => Math.max(0, Number(receipt.subtotal ?? receipt.totalAmount ?? 0) - Number(receipt.totalDiscount || 0) - Number(receipt.totalTax || 0));
+    const revenueExcludingTax = confirmedReceipts.reduce((sum, receipt) => sum + netSales(receipt), 0);
+    const totalProfit = confirmedReceipts.reduce((sum, receipt) => sum + netSales(receipt) - Number(receipt.totalCost || 0), 0);
+    const cashierReceiptTotals = new Map();
+    for (const receipt of confirmedReceipts) { const key=String(receipt.soldBy||''); const totals=cashierReceiptTotals.get(key)||{transactions:0,received:0,profit:0,netSales:0}; totals.transactions++; totals.received+=Number(receipt.totalAmount||0); totals.netSales+=netSales(receipt); totals.profit+=netSales(receipt)-Number(receipt.totalCost||0); cashierReceiptTotals.set(key,totals); }
     const report = new EndOfDayReport({
         ...base, date: reportDateStored, reportDate,
         goodsBought: bought,
         attendance: { totalEmployees: employees, present: attendanceCounts.present, late: attendanceCounts.late, absent: attendanceCounts.absent, onLeave: attendanceCounts.onLeave, notClocked: Math.max(0, employees - attendees.length), attendanceRate: employees ? Math.round(((attendanceCounts.present + attendanceCounts.late) / employees) * 1000) / 10 : 0 },
-        cashier: { totalSessions: sessions.length, totalTransactions: confirmedReceipts.length, totalReceived, totalCost, totalProfit, profitMargin: totalReceived ? Math.round(totalProfit / totalReceived * 10000) / 100 : 0, totalDisputed: receipts.filter(r=>r.paymentStatus==='disputed').length, totalPending: receipts.filter(r=>r.paymentStatus==='pending').length, perCashier: sessions.map(s=>({ cashierName:s.cashierName, transactions:s.totals.transactionCount, totalReceived:s.totals.totalReceived, totalProfit:s.totals.totalProfit, disputed:s.totals.disputedCount })) },
+        cashier: { totalSessions: sessions.length, totalTransactions: confirmedReceipts.length, totalReceived, revenueExcludingTax, totalCost, totalProfit, profitMargin: revenueExcludingTax ? Math.round(totalProfit / revenueExcludingTax * 10000) / 100 : 0, totalDisputed: receipts.filter(r=>r.paymentStatus==='disputed').length, totalPending: receipts.filter(r=>r.paymentStatus==='pending').length, perCashier: sessions.map(s=>{const totals=cashierReceiptTotals.get(String(s.cashier))||{transactions:0,received:0,profit:0,netSales:0};return {cashierName:s.cashierName,transactions:totals.transactions,totalReceived:totals.received,revenueExcludingTax:totals.netSales,totalProfit:totals.profit,profitMargin:totals.netSales?Math.round(totals.profit/totals.netSales*10000)/100:0,disputed:s.totals.disputedCount};}) },
         transfers: { pending: withdrawals.filter(w=>w.status==='pending'||w.status==='approved').length, inTransit: withdrawals.filter(w=>w.status==='in_transit').length, completedToday: [...withdrawals.filter(w=>w.status==='completed'&&w.updatedAt>=start&&w.updatedAt<end), ...incomingWithdrawals.filter(w=>w.status==='completed')].length, totalValue: withdrawals.filter(w=>w.createdAt>=start&&w.createdAt<end).reduce((n,w)=>n+(w.totalCost||0),0) },
         inventoryAlerts: { lowStockCount: low.length, outOfStockCount: out.length, lowStockItems: low.slice(0,100).map(i=>({ itemCode:i.itemCode, itemName:i.name, quantity:i.quantity, reorderPoint:i.reorderPoint, locationType: i.locationType || (i.store ? 'store' : 'warehouse'), locationName: i.store?.name || i.warehouse?.name || 'Unassigned location', warehouse: i.warehouse?.name || '' })) }
     });

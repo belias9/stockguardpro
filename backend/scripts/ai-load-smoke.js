@@ -23,10 +23,16 @@ if (!urls.length || !token) {
         return results;
     })).then(chunks => {
         const results = chunks.flat();
-        const failures = results.filter(result => result.status < 200 || result.status >= 500);
-        const elapsed = results.map(result => result.elapsedMs);
-        const byUrl = Object.fromEntries(urls.map(url => { const rows = results.filter(result => result.url === url); return [url, { requests: rows.length, failures: rows.filter(row => row.status < 200 || row.status >= 500).length, maxRequestMs: Math.max(...rows.map(row => row.elapsedMs)) }]; }));
-        console.log(JSON.stringify({ urls, rounds, concurrency, totalRequests: results.length, totalElapsedMs: Date.now() - started, maxRequestMs: Math.max(...elapsed), failures: failures.length, byUrl, results }, null, 2));
+        const failures = results.filter(result => result.status < 200 || result.status >= 400);
+        const elapsed = results.map(result => result.elapsedMs).sort((a, b) => a - b);
+        const percentile = p => elapsed.length ? elapsed[Math.min(elapsed.length - 1, Math.ceil(elapsed.length * p) - 1)] : 0;
+        const byUrl = Object.fromEntries(urls.map(url => {
+            const rows = results.filter(result => result.url === url);
+            const times = rows.map(row => row.elapsedMs).sort((a, b) => a - b);
+            const statusCounts = rows.reduce((counts, row) => { const key = String(row.status || 'network_error'); counts[key] = (counts[key] || 0) + 1; return counts; }, {});
+            return [url, { requests: rows.length, failures: rows.filter(row => row.status < 200 || row.status >= 400).length, statusCounts, maxRequestMs: Math.max(0, ...times), p95RequestMs: times.length ? times[Math.ceil(times.length * 0.95) - 1] : 0 }];
+        }));
+        console.log(JSON.stringify({ urls, rounds, concurrency, totalRequests: results.length, totalElapsedMs: Date.now() - started, requestsPerSecond: Math.round(results.length / Math.max(0.001, (Date.now() - started) / 1000) * 100) / 100, latencyMs: { p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99), max: Math.max(0, ...elapsed) }, failures: failures.length, byUrl, results }, null, 2));
         if (failures.length) process.exitCode = 1;
     }).catch(error => { console.error(error.message); process.exitCode = 1; });
 }

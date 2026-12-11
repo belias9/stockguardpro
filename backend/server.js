@@ -11,7 +11,9 @@ const { createServer } = require('http');
 const path = require('path');
 
 const ENV = require('./config/environment');
+const { features: runtimeFeatures } = require('./config/featureAvailability');
 const { connectDB } = require('./config/db');
+const { validateLocalServer } = require('./services/localServerActivationService');
 const logger = require('./utils/logger');
 
 // Middleware
@@ -89,37 +91,39 @@ app.use(cors({
 // WhatsApp Webhook — MUST be before express.json()
 // Needs raw body for signature verification
 // ============================================================
-const whatsappService = require('./services/whatsappService');
 const webhookRaw = express.raw({ type: 'application/json', limit: '1mb' });
 
-app.get('/api/whatsapp/webhook', (req, res) => {
-    const mode = req.query['hub.mode'];
-    const token = req.query['hub.verify_token'];
-    const challenge = req.query['hub.challenge'];
-    if (mode === 'subscribe' && token === process.env.WHATSAPP_VERIFY_TOKEN) {
-        logger.info('[WhatsApp] Webhook verified');
-        return res.status(200).send(challenge);
-    }
-    res.sendStatus(403);
-});
+if (runtimeFeatures.whatsapp) {
+    const whatsappService = require('./services/whatsappService');
+    app.get('/api/whatsapp/webhook', (req, res) => {
+        const mode = req.query['hub.mode'];
+        const token = req.query['hub.verify_token'];
+        const challenge = req.query['hub.challenge'];
+        if (mode === 'subscribe' && token === process.env.WHATSAPP_VERIFY_TOKEN) {
+            logger.info('[WhatsApp] Webhook verified');
+            return res.status(200).send(challenge);
+        }
+        res.sendStatus(403);
+    });
 
-app.post('/api/whatsapp/webhook', webhookRaw, (req, res) => {
-    res.status(200).send('EVENT_RECEIVED');
-    const signature = req.headers['x-hub-signature-256'];
-    const rawBody = req.body.toString('utf8');
-    if (!whatsappService.verifyWebhookSignature(rawBody, signature)) {
-        logger.warn('[WhatsApp] Invalid webhook signature — dropped');
-        return;
-    }
-    try {
-        const body = JSON.parse(rawBody);
-        require('./services/whatsappIngestionService').processWebhookBody(body)
-            .then(result => logger.info('[WhatsApp] Verified webhook processed', result))
-            .catch(err => logger.error('[WhatsApp] Ingestion failed:', err.message));
-    } catch (err) {
-        logger.error('[WhatsApp] Webhook parse error:', err.message);
-    }
-});
+    app.post('/api/whatsapp/webhook', webhookRaw, (req, res) => {
+        res.status(200).send('EVENT_RECEIVED');
+        const signature = req.headers['x-hub-signature-256'];
+        const rawBody = req.body.toString('utf8');
+        if (!whatsappService.verifyWebhookSignature(rawBody, signature)) {
+            logger.warn('[WhatsApp] Invalid webhook signature — dropped');
+            return;
+        }
+        try {
+            const body = JSON.parse(rawBody);
+            require('./services/whatsappIngestionService').processWebhookBody(body)
+                .then(result => logger.info('[WhatsApp] Verified webhook processed', result))
+                .catch(err => logger.error('[WhatsApp] Ingestion failed:', err.message));
+        } catch (err) {
+            logger.error('[WhatsApp] Webhook parse error:', err.message);
+        }
+    });
+}
 // Base64 product photos may accompany a multi-item stock confirmation.
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -183,11 +187,11 @@ app.use('/api/inventory-mode', require('./routes/employee/manager/inventory-mode
 
 // Shared
 // Integrations
-app.use('/api/ai', require('./routes/shared/ai'));
+if (runtimeFeatures.ai) app.use('/api/ai', require('./routes/shared/ai'));
 app.use('/api/applications', require('./routes/shared/applications'));
 app.use('/api/policies', require('./routes/shared/policies'));
 app.use('/api/end-of-day', require('./routes/shared/endOfDay'));
-app.use('/api/whatsapp', require('./routes/shared/whatsapp'));
+if (runtimeFeatures.whatsapp) app.use('/api/whatsapp', require('./routes/shared/whatsapp'));
 app.use('/api/communication', require('./routes/shared/communication'));
 app.use('/api/attendance', require('./routes/shared/attendance'));
 app.use('/api/workforce', require('./routes/shared/workforce'));
@@ -233,6 +237,7 @@ async function start() {
     try {
         ENV.validate();
         await connectDB();
+        if (ENV.isLocal) await validateLocalServer();
         const { startCronJobs } = require('./config/cron');
         startCronJobs();
         httpServer.listen(PORT, HOST, () => {

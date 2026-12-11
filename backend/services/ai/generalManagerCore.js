@@ -59,6 +59,7 @@ async function getAssessment(req, config = {}, options = {}) {
     let findings = snapshot ? await runEngine('anomaly_detection', () => businessIntelligence.getFindings(req, snapshot, config.thresholds), failures) || [] : [];
     findings = findings.filter(item => {
         const title = String(item.title || '').toLowerCase();
+        if (/recorded operating result/.test(title)) return allowed.has('sales_intelligence') && allowed.has('financial_intelligence');
         if (/stock|inventory/.test(title)) return allowed.has('inventory_intelligence');
         if (/expense|purchase/.test(title)) return allowed.has('financial_intelligence') || allowed.has('purchasing_supplier_intelligence');
         if (/revenue|profit|sales|discount|receipt/.test(title)) return allowed.has('sales_intelligence');
@@ -66,13 +67,14 @@ async function getAssessment(req, config = {}, options = {}) {
     });
     const licensedSnapshot = snapshot ? { ...snapshot, current: { ...snapshot.current }, previous: snapshot.previous ? { ...snapshot.previous } : null, comparison: snapshot.comparison ? { ...snapshot.comparison } : null } : null;
     for (const periodData of [licensedSnapshot?.current, licensedSnapshot?.previous].filter(Boolean)) {
-        if (!allowed.has('sales_intelligence')) for (const key of ['receipts', 'revenue', 'costOfSales', 'grossProfit', 'discounts']) delete periodData[key];
-        if (!allowed.has('financial_intelligence') && !allowed.has('purchasing_supplier_intelligence')) for (const key of ['expenses', 'purchaseSpend']) delete periodData[key];
+        if (!allowed.has('sales_intelligence')) for (const key of ['receipts', 'revenue', 'costOfSales', 'grossProfit', 'discounts', 'grossMarginPercent', 'discountRatePercent', 'recordedNetResult', 'recordedNetMarginPercent']) delete periodData[key];
+        if (!allowed.has('financial_intelligence')) for (const key of ['expenses', 'approvedOtherIncome', 'recordedNetResult', 'recordedNetMarginPercent']) delete periodData[key];
+        if (!allowed.has('financial_intelligence') && !allowed.has('purchasing_supplier_intelligence')) delete periodData.purchaseSpend;
         if (!allowed.has('inventory_intelligence')) delete periodData.inventory;
     }
     if (licensedSnapshot?.comparison) {
-        if (!allowed.has('sales_intelligence')) for (const key of ['revenuePercent', 'grossProfitPercent', 'receiptsPercent']) delete licensedSnapshot.comparison[key];
-        if (!allowed.has('financial_intelligence')) delete licensedSnapshot.comparison.expensePercent;
+        if (!allowed.has('sales_intelligence')) for (const key of ['revenuePercent', 'grossProfitPercent', 'receiptsPercent', 'grossMarginPercent', 'grossMarginPoints', 'discountsPercent', 'discountRatePoints', 'costOfSalesPercent', 'recordedNetResultPercent', 'recordedNetMarginPoints']) delete licensedSnapshot.comparison[key];
+        if (!allowed.has('financial_intelligence')) { delete licensedSnapshot.comparison.expensePercent; delete licensedSnapshot.comparison.recordedNetResultPercent; delete licensedSnapshot.comparison.recordedNetMarginPoints; }
         if (!allowed.has('financial_intelligence') && !allowed.has('purchasing_supplier_intelligence')) delete licensedSnapshot.comparison.purchaseSpendPercent;
     }
     const current = licensedSnapshot?.current || null;

@@ -6,12 +6,13 @@
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 const { getPlatformName } = require('./platformBrandingService');
+const { isEnabled } = require('../config/featureAvailability');
 
 // ============================================================
 // Config
 // ============================================================
 function isConfigured() {
-    return !!(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
+    return isEnabled('whatsapp') && !!(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN);
 }
 
 function formatPhone(phone) {

@@ -164,7 +164,7 @@ salarySchema.pre('validate', function (next) {
 });
 
 // Run BEFORE save to recalculate totals
-salarySchema.pre('save', function (next) {
+salarySchema.methods.recalculateTotals = function () {
     // Total earnings
     this.earnings.totalEarnings =
         (this.earnings.basePay || 0) +
@@ -176,8 +176,8 @@ salarySchema.pre('save', function (next) {
     // Total deductions
     this.totalDeductions = this.deductions.reduce((s, d) => s + (d.amount || 0), 0);
 
-    // Total advances
-    this.totalAdvances = this.advances.reduce((s, a) => s + (a.amount || 0), 0);
+    // Pending or rejected advance requests must not reduce net pay.
+    this.totalAdvances = this.advances.filter(advance => advance.status === 'approved').reduce((sum, advance) => sum + (advance.amount || 0), 0);
 
     // Net salary
     this.netSalary = this.earnings.totalEarnings - this.totalDeductions - this.totalAdvances;
@@ -185,6 +185,11 @@ salarySchema.pre('save', function (next) {
     // Ensure period matches month/year
     this.period = `${this.year}-${String(this.month).padStart(2, '0')}`;
 
+    return this;
+};
+
+salarySchema.pre('save', function (next) {
+    this.recalculateTotals();
     this.updatedAt = Date.now();
     next();
 });

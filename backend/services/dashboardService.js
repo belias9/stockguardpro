@@ -10,6 +10,8 @@ const User = require('../models/User');
 const Communication = require('../models/Communication');
 const Receipt = require('../models/Receipt');
 
+const NET_RECEIPT_SALES = { $max: [0, { $subtract: [{ $subtract: [{ $ifNull: ['$subtotal', '$totalAmount'] }, { $ifNull: ['$totalDiscount', 0] }] }, { $ifNull: ['$totalTax', 0] }] }] };
+
 // ============================================================
 // Employer/Manager dashboard overview
 // ============================================================
@@ -215,7 +217,7 @@ async function getStructureValueReport(req, query) {
     });
 
     // Actual sales in period
-    const receiptMatch = { company: req.user.company, status: 'finalized' };
+    const receiptMatch = { company: req.user.company, status: 'finalized', paymentStatus: 'confirmed' };
     if (startDate || endDate) {
         receiptMatch.createdAt = {};
         if (startDate) receiptMatch.createdAt.$gte = new Date(startDate);
@@ -231,23 +233,26 @@ async function getStructureValueReport(req, query) {
             $group: {
                 _id: null,
                 totalSold: { $sum: '$totalAmount' },
+                revenueExcludingTax: { $sum: NET_RECEIPT_SALES },
                 totalCost: { $sum: '$totalCost' },
                 transactionCount: { $sum: 1 }
             }
         }
     ]);
 
-    const sales = salesAgg[0] || { totalSold: 0, totalCost: 0, transactionCount: 0 };
-    const profit = sales.totalSold - sales.totalCost;
+    const sales = salesAgg[0] || { totalSold: 0, revenueExcludingTax: 0, totalCost: 0, transactionCount: 0 };
+    const profit = sales.revenueExcludingTax - sales.totalCost;
 
     return {
         structures: Object.values(byLocation),
         sales: {
             totalSold: sales.totalSold,
+            revenueExcludingTax: sales.revenueExcludingTax,
             totalCost: sales.totalCost,
             profit,
-            profitMargin: sales.totalSold > 0 ? (profit / sales.totalSold) * 100 : 0,
-            transactionCount: sales.transactionCount
+            profitMargin: sales.revenueExcludingTax > 0 ? (profit / sales.revenueExcludingTax) * 100 : 0,
+            transactionCount: sales.transactionCount,
+            profitBasis: 'Revenue excluding recorded tax minus recorded cost of sales; totalSold is amount collected including tax.'
         }
     };
 }

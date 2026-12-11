@@ -4,9 +4,6 @@
             { page: 'dashboard', icon: 'fa-tachometer-alt', label: 'Dashboard' },
             { page: 'tutorial', icon: 'fa-chalkboard-teacher', label: 'Workflow Tutorial' }
         ]},
-        { label: 'AI', items: [
-            { page: 'ai', icon: 'fa-robot', label: 'AI General Manager' }
-        ]},
         { label: 'Setup', items: [
             { page: 'branch-detail', icon: 'fa-code-branch', label: 'Branches & Warehouses' },
             { page: 'stores', icon: 'fa-store', label: 'Stores' },
@@ -58,9 +55,6 @@
                 { page: 'dashboard', icon: 'fa-tachometer-alt', label: 'Dashboard' },
                 { page: 'tutorial', icon: 'fa-chalkboard-teacher', label: 'Workflow Tutorial' }
             ]},
-            { label: 'AI', items: [
-                { page: 'ai', icon: 'fa-robot', label: 'AI Assistant' }
-            ]}
         ],
         functionMenus: {
             stock: [

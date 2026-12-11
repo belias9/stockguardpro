@@ -1,5 +1,5 @@
 ﻿class ReceiptsPage {
-    constructor() { this.receipts = []; this.items = []; this.rows = []; this.receiptDraft = {}; }
+    constructor() { this.receipts = []; this.items = []; this.rows = []; this.receiptDraft = {}; this.saleBranches = []; }
 
     async render(container) {
         this.viewDate = new Date().toISOString().slice(0, 10);
@@ -27,6 +27,7 @@
         if (!this.receipts.length) { c.innerHTML = ui.emptyState('No receipts', 'fa-receipt'); return; }
         const headers = [
             { key: 'receiptId', label: 'ID', format: (v, row, index) => `<button class="btn btn-link p-0" onclick="pageReceipts.view(${index})" title="View receipt">${utils.escapeHtml(v || '')}</button>` },
+            { key: 'receiptType', label: 'Type', format: (v, row) => v === 'refund' ? `<span class="status-badge warning">Refund${row.originalReceipt ? ` · ${utils.escapeHtml(row.originalReceipt.receiptId || row.originalReceipt)}` : ''}</span>` : 'Sale' },
             { key: 'customer', label: 'Customer', format: v => v?.name || 'Walk-in' },
             { key: 'totalAmount', label: 'Total', format: v => ui.formatCurrency(v) },
             { key: 'paymentStatus', label: 'Payment', format: v => ui.statusBadge(v || 'pending') },
@@ -36,11 +37,14 @@
             { icon: 'fa-edit', title: 'Edit receipt / request approval', class: 'text-warning', condition: r => !['cancelled', 'refunded'].includes(r.status), handler: 'pageReceipts.edit' },
             { icon: 'fa-print', title: 'Print', class: 'text-primary', handler: 'pageReceipts.print' },
             { icon: 'fa-language', title: 'Translate / print language', class: 'text-info', handler: 'pageReceipts.translate' },
-            { icon: 'fa-whatsapp', title: 'WhatsApp', class: 'text-success', handler: 'pageReceipts.sendWA' },
+            ...(CONFIG.FEATURES.WHATSAPP ? [{ icon: 'fa-whatsapp', title: 'WhatsApp', class: 'text-success', handler: 'pageReceipts.sendWA' }] : []),
             { icon: 'fa-check', title: 'Confirm Payment', class: 'text-info',
               condition: r => r.paymentStatus === 'pending',
               handler: 'pageReceipts.confirmPay' }
         ];
+        actions.push({ icon: 'fa-undo', title: 'Request refund', class: 'text-warning', condition: r => r.receiptType !== 'refund' && r.status === 'finalized', handler: 'pageReceipts.requestRefund' });
+        actions.push({ icon: 'fa-check-double', title: 'Approve refund', class: 'text-success', condition: r => r.receiptType === 'refund' && r.refundWorkflow?.state === 'pending_approval' && (auth.user.role === 'employer' || auth.user.activeRoles?.includes('manager')), handler: 'pageReceipts.approveRefund' });
+        actions.push({ icon: 'fa-box-open', title: 'Confirm goods returned', class: 'text-primary', condition: r => r.receiptType === 'refund' && r.refundWorkflow?.state === 'approved' && (auth.user.role === 'employer' || auth.user.activeRoles?.includes('manager')), handler: 'pageReceipts.confirmRefundReturn' });
         c.innerHTML = ui.generateTable(headers, this.receipts, { actions });
     }
     setDate(value) { if (!value) return; this.viewDate = value; this.load(); }
@@ -52,7 +56,10 @@
 
     async showCreate() {
         try {
-            const [inv, locations, customerResult, taxResult] = await Promise.all([inventoryApi.list({ limit: 500 }), inventoryApi.storeOptions(), customersApi.list({ limit: 200 }), accountingApi.configuration().catch(() => ({ config: { taxRates: [] } }))]);
+            const crossBranch = auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager') || auth.user?.delegatedPermissions?.some(p => p.enabled && p.key === 'receipts.create');
+            this.saleBranches = crossBranch ? ((await branchesApi.list({ isActive: true })).branches || []) : [];
+            const branchId = this.receiptDraft.branchId || auth.user?.branch || '';
+            const [inv, locations, customerResult, taxResult] = await Promise.all([inventoryApi.list({ limit: 500, forSale: 'true', ...(branchId ? { branchId } : {}) }), inventoryApi.storeOptions(branchId ? { branchId } : {}), customersApi.list({ limit: 200 }), accountingApi.configuration().catch(() => ({ config: { taxRates: [] } }))]);
             this.items = inv.items || [];
             this.stores = locations.stores || [];
             this.customers = customerResult.customers || [];
@@ -60,7 +67,7 @@
             if (!this.items.length) { ui.showToast('warning', 'No items', 'Add inventory first'); return; }
             if (!this.stores.length) { ui.showToast('warning', 'No stores', 'Create an active store before making sales'); return; }
         this.rows = [{ itemId: '', qty: 1, price: 0, mode: 'pieces', qpc: 0 }];
-        this.receiptDraft = { customerName: '', customerPhone: '', paymentMethod: 'cash', taxCode: '', storeId: this.stores[0]?._id || '' };
+        this.receiptDraft = { customerName: '', customerPhone: '', paymentMethod: 'cash', taxCode: '', branchId: branchId, storeId: this.stores[0]?._id || '' };
             this.renderCreateModal();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
@@ -68,8 +75,8 @@
     renderCreateModal() {
         const rowsHtml = this.rows.map((r, i) => `
             <div class="rc-row grid-4 gap-2 mb-2">
-                <div class="form-group"><label>Item</label>
-                    <input list="receipt-items" value="${utils.escapeHtml(this.items.find(it=>it._id===r.itemId)?.name || '')}" placeholder="Type item name or code" onchange="pageReceipts.setItemSearch(${i}, this)" required>
+                <div class="form-group" style="min-width:280px"><label>Item</label>
+                    <input list="receipt-items" value="${utils.escapeHtml(this.items.find(it=>it._id===r.itemId)?.name || '')}" placeholder="Search item name or code" onchange="pageReceipts.setItemSearch(${i}, this)" required style="width:100%;min-height:48px;font-size:1.05rem;padding:12px 14px;border-radius:8px">
                 </div>
                 <div class="form-group"><label>Sold as</label><select onchange="pageReceipts.setMode(${i}, this)"><option value="pieces" ${r.mode !== 'cartons' ? 'selected' : ''}>Pieces</option><option value="cartons" ${r.mode === 'cartons' ? 'selected' : ''}>Cartons</option></select></div>
                 <div class="form-group"><label>${r.mode === 'cartons' ? 'Quantity (cartons)' : 'Quantity (pieces)'}</label><input type="number" value="${r.qty}" min="0.01" step="0.01" onchange="pageReceipts.setQty(${i}, this)"></div>
@@ -83,6 +90,7 @@
                     <div class="form-group"><label>Customer</label><input type="text" id="rc-cust" list="receipt-customers" value="${utils.escapeHtml(this.receiptDraft.customerName || '')}" placeholder="Type or choose customer" onchange="pageReceipts.selectCustomer(this)"><datalist id="receipt-customers">${(this.customers||[]).map(c=>`<option value="${utils.escapeHtml(c.name)}" data-phone="${utils.escapeHtml(c.phone||'')}">${utils.escapeHtml(c.phone||'')}</option>`).join('')}</datalist></div>
                     <div class="form-group"><label>Customer Phone</label><input type="tel" id="rc-phone" value="${utils.escapeHtml(this.receiptDraft.customerPhone || '')}" placeholder="+237..."></div>
                 </div>
+                ${this.saleBranches.length ? `<div class="form-group"><label>Sale branch *</label><select id="rc-branch" required onchange="pageReceipts.changeSaleBranch(this.value)">${this.saleBranches.map(b => `<option value="${b._id}" ${String(this.receiptDraft.branchId) === String(b._id) ? 'selected' : ''}>${utils.escapeHtml(b.name)} (${utils.escapeHtml(b.code)})</option>`).join('')}</select><small>Items and stores are limited to the selected branch.</small></div>` : ''}
                 <div class="form-group"><label>Store Location *</label><select id="rc-store" required>${(this.stores || []).map(s => `<option value="${s._id}" ${String(this.receiptDraft.storeId) === String(s._id) ? 'selected' : ''}>${utils.escapeHtml(s.name)} (${utils.escapeHtml(s.code)})</option>`).join('')}</select></div>
                 <h4 class="mb-2">Items</h4>
                 <div id="rc-rows">${rowsHtml}</div>
@@ -103,6 +111,7 @@
         composer.scrollIntoView({behavior:'smooth',block:'start'});
     }
     closeComposer(){const composer=document.getElementById('receipt-composer');if(composer){composer.innerHTML='';composer.classList.add('hidden');}}
+    async changeSaleBranch(branchId) { this.captureReceiptDraft(); this.receiptDraft.branchId = branchId; this.receiptDraft.storeId = ''; await this.showCreate(); }
 
     total() { return this.rows.reduce((s, r) => s + (r.qty * r.price), 0); }
     captureReceiptDraft() {
@@ -111,7 +120,8 @@
             customerPhone: document.getElementById('rc-phone')?.value || this.receiptDraft.customerPhone || '',
             paymentMethod: document.getElementById('rc-method')?.value || this.receiptDraft.paymentMethod || 'cash',
             taxCode: document.getElementById('rc-tax-code')?.value || this.receiptDraft.taxCode || '',
-            storeId: document.getElementById('rc-store')?.value || this.receiptDraft.storeId || this.stores?.[0]?._id || ''
+            storeId: document.getElementById('rc-store')?.value || this.receiptDraft.storeId || this.stores?.[0]?._id || '',
+            branchId: document.getElementById('rc-branch')?.value || this.receiptDraft.branchId || ''
         };
     }
     addRow() { this.captureReceiptDraft(); this.rows.push({ itemId: '', qty: 1, price: 0, mode: 'pieces', qpc: 0 }); this.renderCreateModal(); }
@@ -200,6 +210,9 @@
             catch (err) { ui.showToast('error', 'Error', err.message); }
         });
     }
+    requestRefund(index) { const receipt=this.receipts[index]; if(!receipt)return; const reason=prompt('Reason for refund:','Customer returned goods'); if(!reason)return; receiptsApi.requestRefund(receipt.id||receipt._id,{reason}).then(()=>{ui.showToast('success','Refund requested','A manager must approve this refund before goods are received.');this.load();}).catch(err=>ui.showToast('error','Refund request failed',err.message)); }
+    approveRefund(index) { const receipt=this.receipts[index]; if(!receipt)return; receiptsApi.approveRefund(receipt.id||receipt._id).then(()=>{ui.showToast('success','Refund approved','The source branch must confirm the returned goods.');this.load();}).catch(err=>ui.showToast('error','Refund approval failed',err.message)); }
+    confirmRefundReturn(index) { const receipt=this.receipts[index]; if(!receipt)return; if(!confirm('Confirm that the goods were physically returned to the source location?'))return; receiptsApi.confirmRefundReturn(receipt.id||receipt._id).then(()=>{ui.showToast('success','Return confirmed','Stock was restored and the original receipt was marked refunded.');this.load();}).catch(err=>ui.showToast('error','Return confirmation failed',err.message)); }
     edit(index) {
         const receipt = this.receipts[index];
         if (!receipt || ['cancelled', 'refunded'].includes(receipt.status)) return;

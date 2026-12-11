@@ -133,3 +133,22 @@ This pass extends the existing deterministic analysis paths without changing ERP
 Current boundaries for Phases 2-13 remain: broad causal analysis, complete accounting/cash-flow coverage, target and discount-policy context, schedule/leave-aware missing-attendance reconciliation, expiry and supplier lead-time data, evaluated seasonality and workforce/cash forecasts, full investigation evidence/lifecycle UX, configurable report schedules, alert analytics and category routing, and live production/mobile/offline/security/load validation. Therefore Phases 2-13 are **in progress, not fully complete**.
 
 Verification on 2026-11-30: all backend Jest tests passed (22 suites, 93 tests); focused predictive analytics and General Manager route/alert tests passed; Node syntax checks passed for changed AI service/page files; `git diff --check` passed with repository line-ending conversion notices. This verifies automated service behavior only, not live browser rendering or production data behavior.
+
+## Follow-up internal implementation pass (2026-12-05)
+
+This update supersedes the older remaining-work descriptions above for the following areas:
+
+- **Phases 2–3:** Customer lifetime spend, repeat-customer totals and window-limited monthly retention cohorts are now derived from linked receipt history. Posted-ledger financial totals are surfaced separately from the sales-based estimate.
+- **Phase 4:** Stock forecasting now includes configured lead-time risk, item expiry review dates, pending supply and branch balancing suggestions. Expiry is item-level; expiry by batch and automated transfer execution remain absent.
+- **Phase 5 and 9:** Sales reporting includes target comparison, duplicate payment transaction IDs and receipt-to-posted-journal reconciliation with missing-posting samples. The system does not repair accounting automatically.
+- **Phase 6:** Customer/supplier balances use correctly signed subledger aggregates; financial analysis separates financing payables and loans receivable. Full cash-flow statements, source transaction completeness and qualified-accountant validation remain outstanding.
+- **Phases 7–8:** Existing schedule, task, attendance, leave, bonus, debt, advance, tax, pension, insurance and holiday settings feed advisory logic where configured. Jurisdiction-specific law and individual contract rules still need company/accountant configuration.
+- **Phase 12:** Forecast trend fitting includes zero-activity calendar days, holdout metrics, coverage limits, descriptive weekday factors, expiry/lead-time signals and explicit caveats. This is not a validated production seasonal model and does not include robust cash-flow or staffing forecasting.
+- **Phase 15:** The dashboard now exposes the report templates, delivery history, receipt posting exceptions and ledger statement details. Live browser/mobile acceptance remains an external/manual validation task.
+- **Phase 18:** Conflict review shows local payloads and audit choices with company/branch scoping. Resolution currently records the human decision and retains evidence; it does not merge or replay data. Multi-device tests remain necessary.
+- **Phases 21–22:** Schedule controls support frequency, UTC time, delivery channels and validated email recipients; report history is visible. External email/WhatsApp delivery awaits providers, and additional templates can still be designed.
+- **Phase 25:** Health history captures database ping latency and queue age, returns bounded trend summaries, and is protected by platform authentication plus `health.read`; the load smoke command reports status distributions, throughput and latency percentiles. Running it against production-like data and adding deployment monitoring remain operator work.
+
+Latest implementation verification is recorded in `MASTER-AI-FINAL-IMPLEMENTATION-REPORT.md`. No browser/device, real multi-device, external provider or production load result should be inferred from backend Jest tests.
+
+Latest internal additions: equivalent-period margin and discount rate comparisons; a cross-module revenue versus gross profit review signal; expiry- and lead-time-aware branch transfer recommendations; weekday forecast holdout evaluation; schedules that run all enabled frequencies with ISO-week deduplication; eight report templates with formula-safe, sectioned CSV exports; structured scheduled report content in delivery history; and bounded, authenticated 90-day health metrics with retention and workload indexes. Full backend verification passed: 36 suites and 136 tests.

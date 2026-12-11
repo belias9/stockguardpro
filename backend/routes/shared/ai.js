@@ -25,6 +25,7 @@ const businessContext = require('../../services/ai/businessContextService');
 const Subscription = require('../../models/Subscription');
 const { AI_SERVICE_KEYS } = require('../../services/ai/planServiceCatalog');
 const { getPlatformName } = require('../../services/platformBrandingService');
+const { TEMPLATE_NAMES, selectTemplateDomains, createManagementReportCsv } = require('../../services/managementReportService');
 
 router.use(protect);
 router.use(authorizeBranch);
@@ -111,8 +112,8 @@ async function buildLicensedManagementReport(req, config, periodOptions = {}) {
         stats.approvedOperatingExpenses !== undefined ? `Approved operating expenses were ${stats.approvedOperatingExpenses}.` : null,
         facts.lowStockItems !== undefined ? `${facts.lowStockItems} item(s) are low in stock.` : null
     ].filter(Boolean).join(' ') || 'The selected report period has no metrics from the services licensed to this plan.';
-    const template = ['executive', 'operations', 'financial'].includes(periodOptions.template) ? periodOptions.template : 'executive';
-    const domains = template === 'financial' ? { finance: assessment.domains.finance } : template === 'operations' ? { inventory: assessment.domains.inventory, workforce: assessment.domains.workforce, suppliers: assessment.domains.suppliers } : assessment.domains;
+    const template = TEMPLATE_NAMES.includes(periodOptions.template) ? periodOptions.template : 'executive';
+    const domains = selectTemplateDomains(template, assessment.domains);
     return { platformName, template, generatedAt: assessment.generatedAt, period: assessment.period, executiveSummary: summary, classifications: assessment.classifications, domains, findings: assessment.classifications.unverifiedAnomalies, limitations: assessment.limitations, scope: assessment.scope };
 }
 
@@ -244,7 +245,13 @@ router.put('/general-manager/sales-target', authorize('employer'), async (req, r
     try {
         const period = String(req.body?.period || ''); if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) return res.status(400).json({ success: false, error: 'period must use YYYY-MM format' });
         const target = {}; for (const key of ['revenue', 'receipts', 'grossProfit']) if (req.body[key] !== undefined) { const value = Number(req.body[key]); if (!Number.isFinite(value) || value < 0) return res.status(400).json({ success: false, error: `${key} must be non-negative` }); target[key] = value; }
-        const branch = req.body.branch || null; if (branch && String(req.branch || '') !== String(branch) && req.user.role !== 'employer') return res.status(403).json({ success: false, error: 'Branch not authorized' });
+        const branch = req.body.branch || req.branch || null;
+        if (branch) {
+            const Branch = require('../../models/Branch');
+            const authorizedBranch = await Branch.exists({ _id: branch, company: req.user.company, isActive: true });
+            if (!authorizedBranch) return res.status(403).json({ success: false, error: 'Branch not authorized' });
+        }
+        if (req.user.role !== 'employer' && String(branch || '') !== String(req.user.branch || '')) return res.status(403).json({ success: false, error: 'Managers may set targets only for their assigned branch' });
         const record = await require('../../models/SalesTarget').findOneAndUpdate({ company: req.user.company, branch, period }, { $set: { ...target, notes: String(req.body.notes || '').slice(0, 500), setBy: req.user._id } }, { new: true, upsert: true, setDefaultsOnInsert: true });
         res.json({ success: true, target: record });
     } catch (err) { next(err); }
@@ -278,19 +285,9 @@ router.get('/general-manager/report.csv', aiLimiter, async (req, res, next) => {
     try {
         const config = await requireGeneralManagerRead(req, res, { service: 'management_reports' }); if (!config) return;
         const report = await buildLicensedManagementReport(req, config, { start: req.query.start, end: req.query.end, template: req.query.template });
-        const rows = [
-            ['Metric', 'Value', 'Source'],
-            ['Period start', report.period.start.toISOString(), 'Authenticated company records'],
-            ['Period end', report.period.end.toISOString(), 'Authenticated company records'],
-            ['Template', report.template, 'Requested report template'],
-            ['Executive summary', report.executiveSummary, 'Licensed AI services'],
-            ...Object.entries(report.classifications.verifiedFacts || {}).map(([key, value]) => [key, value, 'Licensed service analysis']),
-            ...Object.entries(report.classifications.calculatedStatistics || {}).map(([key, value]) => [key, value, 'Licensed service analysis']),
-            ...(report.findings || []).map(item => [`Finding: ${item.title}`, item.summary, item.kind])
-        ];
-        const csv = rows.map(row => row.map(value => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+        const csv = createManagementReportCsv(report);
         await createAIActivity(req, { action: 'management_report_exported', status: 'completed', source: 'deterministic' });
-        res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-management-report.csv"');
+        res.setHeader('Content-Disposition', `attachment; filename="stockguardpro-${report.template}-management-report.csv"`);
         res.type('text/csv').send(csv);
     } catch (err) { next(err); }
 });
@@ -306,13 +303,15 @@ router.get('/general-manager/report.pdf', aiLimiter, async (req, res, next) => {
         const doc = new PDFDocument({ margin: 48 });
         const chunks = [];
         doc.on('data', chunk => chunks.push(chunk));
-        doc.on('end', () => { res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-management-report.pdf"'); res.send(Buffer.concat(chunks)); });
+        doc.on('end', () => { res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `attachment; filename="stockguardpro-${report.template}-management-report.pdf"`); res.send(Buffer.concat(chunks)); });
         doc.fontSize(18).text(`${report.platformName} Management Report`);
         doc.fontSize(9).fillColor('#555').text(`Generated ${new Date().toISOString()} | Period ${report.period.start.toISOString()} to ${report.period.end.toISOString()}`);
         doc.moveDown().fillColor('#000').fontSize(12).text('Executive summary');
         doc.fontSize(10).text(report.executiveSummary);
         doc.moveDown().fontSize(12).text('Verified facts and calculated statistics');
         doc.fontSize(10).text(JSON.stringify({ ...report.classifications.verifiedFacts, ...report.classifications.calculatedStatistics }, null, 2));
+        doc.moveDown().fontSize(12).text(`${report.template[0].toUpperCase()}${report.template.slice(1)} report details`);
+        doc.fontSize(9).text(JSON.stringify(report.domains || {}, null, 2));
         doc.moveDown().fontSize(12).text('Findings and recommendations');
         if (!report.findings.length) doc.fontSize(10).text('No findings were generated from the available records.');
         report.findings.forEach(f => doc.fontSize(10).text(`[${f.priority}] ${f.title}: ${f.summary}`));
@@ -325,7 +324,7 @@ router.get('/general-manager/status', async (req, res, next) => {
     try {
         const config = await requireGeneralManagerRead(req, res, { allowDisabled: req.user.role === 'employer' }); if (!config) return;
         const branch = req.user.role === 'employer' ? (req.branch || null) : req.user.branch;
-        const queue = process.env.APP_MODE === 'local' && branch ? await syncService.getQueueStats(branch) : null;
+        const queue = process.env.APP_MODE === 'local' ? await syncService.getQueueStats({ company: req.user.company, branch }) : null;
         res.json({ success: true, aiEnabled: config.enabled, allowedServices: config.allowedServices, planName: config.planName, subscriptionStatus: config.subscriptionStatus, provider: config.provider, providerConfigured: aiService.isConfigured(), mode: process.env.APP_MODE || 'cloud', synchronization: queue ? { state: queue.pending ? 'pending' : 'synced_or_empty', queue } : { state: 'online_or_cloud_managed' } });
     } catch (err) { next(err); }
 });
@@ -420,12 +419,11 @@ router.put('/general-manager/config', authorize('employer'), async (req, res, ne
             weekly: !!req.body.reportSchedules.weekly,
             monthly: !!req.body.reportSchedules.monthly
         };
-        if (req.body?.reportDelivery && typeof req.body.reportDelivery === 'object') update.reportDelivery = {
-            inApp: req.body.reportDelivery.inApp !== false,
-            email: !!req.body.reportDelivery.email,
-            whatsapp: !!req.body.reportDelivery.whatsapp,
-            emailRecipients: Array.isArray(req.body.reportDelivery.emailRecipients) ? req.body.reportDelivery.emailRecipients.map(value => String(value).trim()).filter(Boolean).slice(0, 20) : []
-        };
+        if (req.body?.reportDelivery && typeof req.body.reportDelivery === 'object') {
+            const emailRecipients = Array.isArray(req.body.reportDelivery.emailRecipients) ? [...new Set(req.body.reportDelivery.emailRecipients.map(value => String(value).trim()).filter(Boolean))].slice(0, 20) : [];
+            if (emailRecipients.some(address => address.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) return res.status(400).json({ success: false, error: 'Enter valid email addresses for report delivery' });
+            update.reportDelivery = { inApp: req.body.reportDelivery.inApp !== false, email: !!req.body.reportDelivery.email, whatsapp: !!req.body.reportDelivery.whatsapp, emailRecipients };
+        }
         if (req.body?.thresholds && typeof req.body.thresholds === 'object') {
             const current = await getAIConfig(req.user.company);
             update.thresholds = {
@@ -462,7 +460,12 @@ router.get('/general-manager/activity', authorizeFunction('manager'), async (req
     } catch (err) { next(err); }
 });
 router.get('/general-manager/report-deliveries', authorizeFunction('manager'), async (req, res, next) => {
-    try { const config = await requireGeneralManagerRead(req, res, { service: 'management_reports' }); if (!config) return; const branch = req.user.role === 'employer' ? (req.branch || null) : req.user.branch; const rows = await require('../../models/AIReportDelivery').find({ company: req.user.company, ...(branch ? { branch } : {}) }).sort({ createdAt: -1 }).limit(100).lean(); res.json({ success: true, deliveries: rows }); } catch (err) { next(err); }
+    try {
+        const config = await requireGeneralManagerRead(req, res, { service: 'management_reports' }); if (!config) return;
+        const branch = req.user.role === 'employer' ? null : req.user.branch;
+        const rows = await require('../../models/AIReportDelivery').find({ company: req.user.company, branch }).populate('activity', 'resultSummary metadata').sort({ createdAt: -1 }).limit(100).lean();
+        res.json({ success: true, deliveries: rows });
+    } catch (err) { next(err); }
 });
 
 router.get('/general-manager/approvals', authorizeFunction('manager'), async (req, res, next) => {

@@ -184,6 +184,7 @@ class SettingsPage {
                             <input type="number" id="att-grace" min="0" value="${companySettings.lateGraceMinutes || 15}">
                             <small class="text-muted">No deduction if late by this many minutes or less</small>
                     </div>
+                    <div class="grid-2 gap-3"><div class="form-group"><label>Early departure rule</label><select id="att-early-mode"><option value="percentage" ${(companySettings.earlyDepartureDeductionMode||'percentage')==='percentage'?'selected':''}>Percentage of daily rate per hour</option><option value="fixed" ${companySettings.earlyDepartureDeductionMode==='fixed'?'selected':''}>Fixed amount per hour</option></select><input type="number" id="att-early-value" min="0" step="0.01" value="${companySettings.earlyDepartureDeductionMode==='fixed'?(companySettings.earlyDepartureDeductionAmount||0):((companySettings.earlyDepartureDeductionRate||0)*100)}"><label>Auto-deduct early departure</label><select id="att-early-auto"><option value="false" ${companySettings.autoDeductEarlyDeparture?'':'selected'}>No</option><option value="true" ${companySettings.autoDeductEarlyDeparture?'selected':''}>Yes</option></select><label>Early departure grace (minutes)</label><input type="number" id="att-early-grace" min="0" max="240" value="${companySettings.earlyDepartureGraceMinutes||0}"><small>Disabled by default. Confirm company policy and local rules before enabling.</small></div></div>
                     <button class="btn btn-primary" onclick="pageSettings.saveAttendance()"><i class="fas fa-save"></i> Save</button>
                 </div>
             </div>
@@ -194,7 +195,7 @@ class SettingsPage {
                     <button class="btn btn-primary mt-3" onclick="pageSettings.saveManagerReportSettings()"><i class="fas fa-save"></i> Save manager report access</button>
                 </div>
             </div>
-            <div class="card mt-4"><div class="card-header"><h3><i class="fab fa-whatsapp"></i> WhatsApp group analysis</h3></div><div class="card-body"><p>Only messages delivered by the configured provider webhook from listed groups are analyzed. Tell group members before monitoring; AI findings are suggestions, not automatic actions.</p><div class="form-group"><label>WhatsApp Phone Number ID</label><input id="wa-number-id" value="${utils.escapeHtml(c.whatsappIntegration?.phoneNumberId || '')}"></div><div class="form-group"><label>Monitored group IDs (one per line)</label><textarea id="wa-group-ids" rows="4">${utils.escapeHtml((c.whatsappIntegration?.monitoredGroupIds || []).join('\n'))}</textarea></div><label><input type="checkbox" id="wa-group-enabled" ${c.whatsappIntegration?.groupAnalysisEnabled ? 'checked' : ''}> Enable group message analysis</label><div class="mt-2"><button class="btn btn-primary" onclick="pageSettings.saveWhatsAppGroups()">Save WhatsApp settings</button></div><div id="wa-group-status" class="mt-2"></div></div></div>
+            ${CONFIG.FEATURES.WHATSAPP ? `<div class="card mt-4"><div class="card-header"><h3><i class="fab fa-whatsapp"></i> WhatsApp group analysis</h3></div><div class="card-body"><p>Only messages delivered by the configured provider webhook from listed groups are analyzed. Tell group members before monitoring; AI findings are suggestions, not automatic actions.</p><div class="form-group"><label>WhatsApp Phone Number ID</label><input id="wa-number-id" value="${utils.escapeHtml(c.whatsappIntegration?.phoneNumberId || '')}"></div><div class="form-group"><label>Monitored group IDs (one per line)</label><textarea id="wa-group-ids" rows="4">${utils.escapeHtml((c.whatsappIntegration?.monitoredGroupIds || []).join('\n'))}</textarea></div><label><input type="checkbox" id="wa-group-enabled" ${c.whatsappIntegration?.groupAnalysisEnabled ? 'checked' : ''}> Enable group message analysis</label><div class="mt-2"><button class="btn btn-primary" onclick="pageSettings.saveWhatsAppGroups()">Save WhatsApp settings</button></div><div id="wa-group-status" class="mt-2"></div></div></div>` : ''}
             <div class="card mt-4">
                 <div class="card-header"><h3><i class="fas fa-fingerprint"></i> Attendance Device</h3></div>
                 <div class="card-body">
@@ -254,6 +255,8 @@ class SettingsPage {
             const absenceValue = Number(document.getElementById('att-ded-value').value || 0);
             const lateMode = document.getElementById('att-late-mode').value;
             const lateValue = Number(document.getElementById('att-late-value').value || 0);
+            const earlyMode = document.getElementById('att-early-mode').value;
+            const earlyValue = Number(document.getElementById('att-early-value').value || 0);
             const settings = {
                 workingHours: {
                     start: document.getElementById('att-start').value,
@@ -269,6 +272,11 @@ class SettingsPage {
                 lateDeductionAmount: lateMode === 'fixed' ? lateValue : 0,
                 autoDeductLate: document.getElementById('att-late-auto').value === 'true',
                 lateGraceMinutes: parseInt(document.getElementById('att-grace').value)
+                ,earlyDepartureDeductionMode: earlyMode,
+                earlyDepartureDeductionRate: earlyMode === 'percentage' ? earlyValue / 100 : 0,
+                earlyDepartureDeductionAmount: earlyMode === 'fixed' ? earlyValue : 0,
+                autoDeductEarlyDeparture: document.getElementById('att-early-auto').value === 'true',
+                earlyDepartureGraceMinutes: parseInt(document.getElementById('att-early-grace').value)
                 ,attendance: {
                     method: document.getElementById('att-method').value,
                     latitude: document.getElementById('att-lat').value,

@@ -1,6 +1,7 @@
 class LowStockPage {
     async render(container) {
-        container.innerHTML = `<div class="card"><div class="card-header"><h3><i class="fas fa-exclamation-triangle"></i> Low Stock</h3></div><div class="card-body"><div id="low-table">${ui.loader()}</div></div></div>`;
+        this.inventoryLocked = await inventoryModeGuard.isLocked();
+        container.innerHTML = `${inventoryModeGuard.notice(this.inventoryLocked)}<div class="card"><div class="card-header"><h3><i class="fas fa-exclamation-triangle"></i> Low Stock</h3></div><div class="card-body"><div id="low-table">${ui.loader()}</div></div></div>`;
         await this.load();
     }
 
@@ -20,7 +21,7 @@ class LowStockPage {
                 { key: 'reorderPoint', label: 'Reorder At' },
                 { key: 'warehouse', label: 'Warehouse', format: v => v?.name || '-' }
             ];
-            c.innerHTML = ui.generateTable(headers, items, {});
+            c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, items, {}), this.inventoryLocked);
         } catch (err) { document.getElementById('low-table').innerHTML = ui.errorState(err.message); }
     }
 }

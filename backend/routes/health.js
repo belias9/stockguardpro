@@ -6,6 +6,8 @@ const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
 const ENV = require('../config/environment');
+const { features: runtimeFeatures } = require('../config/featureAvailability');
+const { protectPlatform, platformPermission } = require('../middleware/platformAuth');
 
 const DB_STATES = {
     0: 'disconnected',
@@ -40,8 +42,8 @@ router.get('/', async (req, res) => {
             database: mongoose.connection.name || null
         },
         features: {
-            ai: !!process.env.OPENAI_API_KEY,
-            whatsapp: !!process.env.WHATSAPP_ACCESS_TOKEN,
+            ai: runtimeFeatures.ai && !!process.env.OPENAI_API_KEY,
+            whatsapp: runtimeFeatures.whatsapp && !!process.env.WHATSAPP_ACCESS_TOKEN,
             sync: process.env.SYNC_ENABLED === 'true'
         },
         queues: { aiAnalysis: aiQueue },
@@ -49,10 +51,10 @@ router.get('/', async (req, res) => {
     });
 });
 
-router.get('/history', async (req, res) => {
+router.get('/history', protectPlatform, platformPermission('health.read'), async (req, res) => {
     try {
-        const history = await require('../services/healthHistoryService').history(req.query.limit);
-        res.json({ success: true, history });
+        const history = await require('../services/healthHistoryService').history({ limit: req.query.limit, days: req.query.days });
+        res.json({ success: true, ...history });
     } catch (error) { res.status(503).json({ success: false, error: 'Health history unavailable' }); }
 });
 

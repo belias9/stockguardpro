@@ -50,6 +50,8 @@ const receiptSchema = new mongoose.Schema({
         discount: { type: Number, default: 0, min: 0 },
         tax: { type: Number, default: 0, min: 0 },
         taxCode: { type: String, trim: true, uppercase: true, default: '' },
+        taxInclusive: { type: Boolean, default: false },
+        taxAccountCode: { type: String, trim: true, uppercase: true, default: '2100' },
         // Origin tracking
         originWarehouse: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
         originWarehouseName: { type: String, default: '' },
@@ -129,6 +131,18 @@ const receiptSchema = new mongoose.Schema({
 
     // ============ Status ============
     status: { type: String, enum: RECEIPT_STATUS, default: 'draft' },
+    receiptType: { type: String, enum: ['sale', 'refund'], default: 'sale', index: true },
+    originalReceipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt', default: null, index: true },
+    refundWorkflow: {
+        state: { type: String, enum: [null, 'pending_approval', 'approved', 'return_confirmed', 'rejected'], default: null },
+        requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        requestedAt: { type: Date, default: null },
+        approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        approvedAt: { type: Date, default: null },
+        sourceConfirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        sourceConfirmedAt: { type: Date, default: null },
+        reason: { type: String, default: '', maxlength: 500 }
+    },
 
     // ============ WhatsApp ============
     whatsapp: {
@@ -177,6 +191,8 @@ const receiptSchema = new mongoose.Schema({
 receiptSchema.index({ company: 1, branch: 1, createdAt: -1 });
 receiptSchema.index({ company: 1, paymentStatus: 1, createdAt: -1 });
 receiptSchema.index({ company: 1, status: 1, createdAt: -1 });
+receiptSchema.index({ company: 1, status: 1, paymentStatus: 1, branch: 1, createdAt: -1 });
+receiptSchema.index({ company: 1, status: 1, paymentStatus: 1, 'customer.customerId': 1, createdAt: 1 });
 receiptSchema.index({ soldBy: 1, createdAt: -1 });
 receiptSchema.index({ withdrawalRequest: 1 });
 receiptSchema.index({ 'customer.phone': 1 });
@@ -195,15 +211,18 @@ receiptSchema.pre('validate', function (next) {
     this.subtotal = this.items.reduce((s, i) => s + (i.quantity * i.unitPrice), 0);
     this.totalDiscount = this.items.reduce((s, i) => s + (i.discount || 0), 0);
     this.totalTax = this.items.reduce((s, i) => s + (i.tax || 0), 0);
-    this.totalAmount = this.subtotal - this.totalDiscount + this.totalTax;
+    const exclusiveTax = this.items.reduce((sum, item) => sum + (item.taxInclusive ? 0 : Number(item.tax || 0)), 0);
+    this.totalAmount = this.subtotal - this.totalDiscount + exclusiveTax;
     this.totalCost = this.items.reduce((s, i) => s + (i.quantity * i.unitCost), 0);
-    this.totalProfit = this.totalAmount - this.totalCost;
+    this.totalProfit = this.subtotal - this.totalDiscount - this.totalTax - this.totalCost;
 
     // Security hash
     const payload = {
         receiptId: this.receiptId,
+        receiptType: this.receiptType,
+        originalReceipt: this.originalReceipt,
         store: this.store,
-        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, cartons: i.cartons, quantityPerCarton: i.quantityPerCarton, cartonPrice: i.cartonPrice, price: i.unitPrice, warehouse: i.originWarehouse, store: i.originStore, locationType: i.originLocationType })),
+        items: this.items.map(i => ({ id: i.inventoryItem, qty: i.quantity, cartons: i.cartons, quantityPerCarton: i.quantityPerCarton, cartonPrice: i.cartonPrice, price: i.unitPrice, discount: i.discount, tax: i.tax, taxCode: i.taxCode, warehouse: i.originWarehouse, store: i.originStore, locationType: i.originLocationType })),
         totalAmount: this.totalAmount,
         soldBy: this.soldBy,
         createdAt: this.createdAt
@@ -252,7 +271,12 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         _id: this._id,
         id: this._id,
         receiptId: this.receiptId,
+        receiptType: this.receiptType,
+        originalReceipt: this.originalReceipt,
         status: this.status,
+        receiptType: this.receiptType,
+        originalReceipt: this.originalReceipt,
+        refundWorkflow: this.refundWorkflow,
         paymentStatus: this.paymentStatus,
         paymentMethod: this.paymentMethod,
         subtotal: this.subtotal,

@@ -12,12 +12,17 @@ const logger = require('../../utils/logger');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 
+function conflictResponse(res, error, serverRecord) {
+    return res.status(409).json({ success: false, error, serverRecord });
+}
+
 // ============================================================
 // POST /api/sync/receive — CLOUD endpoint
 // Called by local server when online
 // ============================================================
 router.post('/receive', async (req, res, next) => {
     try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'Sync receive is available only on the cloud server' });
         const signature = req.headers['x-sync-signature'];
         const company = req.headers['x-sync-company'];
         const branch = req.headers['x-sync-branch'];
@@ -100,11 +105,11 @@ router.post('/receive', async (req, res, next) => {
                 serverId = doc._id;
             } else serverId = alreadyThere._id;
         } else if (action === 'UPDATE') {
-            const doc = await Model.findOne(tenantQuery).select('syncRevision');
-            if (!doc) return res.status(409).json({ success: false, error: 'Target record is missing or outside the signed tenant/branch scope' });
+            const doc = await Model.findOne(tenantQuery).lean();
+            if (!doc) return conflictResponse(res, 'Target record is missing or outside the signed tenant/branch scope', null);
             const localRevision = Number(payload.syncRevision ?? payload.$set?.syncRevision);
             if (Number.isInteger(localRevision) && localRevision > 0 && (doc.syncRevision || 0) !== localRevision - 1) {
-                return res.status(409).json({ success: false, error: 'Cloud record changed after this local update; manual conflict review is required' });
+                return conflictResponse(res, 'Cloud record changed after this local update; manual conflict review is required', doc);
             }
             const updatePayload = payload.$set || Object.keys(payload).some(key => key.startsWith('$')) ? structuredClone(payload) : { $set: structuredClone(payload) };
             if (entityType === 'JournalEntry' && updatePayload.$set?.lines) {
@@ -121,18 +126,18 @@ router.post('/receive', async (req, res, next) => {
                 else delete updatePayload[key];
             }
             const updated = await Model.findOneAndUpdate(tenantQuery, updatePayload, { new: true, runValidators: true });
-            if (!updated) return res.status(409).json({ success: false, error: 'Record changed while synchronization was running' });
+            if (!updated) return conflictResponse(res, 'Record changed while synchronization was running', null);
             if (entityType === 'AccountingEntry' && updated.status === 'approved') await require('../../services/ledgerService').postAccountingEntry(updated, updated.approvedBy || updated.createdBy);
             if (entityType === 'Receipt' && updated.paymentStatus === 'confirmed') await require('../../services/ledgerService').postReceipt(updated);
         } else if (action === 'DELETE') {
-            const current = await Model.findOne(tenantQuery).select('syncRevision');
-            if (!current) return res.status(409).json({ success: false, error: 'Target record is missing or outside the signed tenant/branch scope' });
+            const current = await Model.findOne(tenantQuery).lean();
+            if (!current) return conflictResponse(res, 'Target record is missing or outside the signed tenant/branch scope', null);
             const localRevision = Number(payload.syncRevision ?? payload.$set?.syncRevision);
             if (Number.isInteger(localRevision) && localRevision > 0 && (current.syncRevision || 0) !== localRevision - 1) {
-                return res.status(409).json({ success: false, error: 'Cloud record changed after this local deletion; manual conflict review is required' });
+                return conflictResponse(res, 'Cloud record changed after this local deletion; manual conflict review is required', current);
             }
             const deleted = await Model.findOneAndUpdate(tenantQuery, { $set: { isActive: false, syncRevision: localRevision || (current.syncRevision || 0) + 1 } }, { new: true });
-            if (!deleted) return res.status(409).json({ success: false, error: 'Target record is missing or outside the signed tenant/branch scope' });
+            if (!deleted) return conflictResponse(res, 'Target record is missing or outside the signed tenant/branch scope', null);
         }
 
         if (entityType === 'AccountingEntry' && action === 'CREATE') {
@@ -163,8 +168,8 @@ router.post('/receive', async (req, res, next) => {
 // ============================================================
 router.get('/status', protect, async (req, res, next) => {
     try {
-        const branchId = req.user.branch || req.branch;
-        const stats = await syncService.getQueueStats(branchId);
+        const branchId = req.user.role === 'employer' ? req.branch : req.user.branch;
+        const stats = await syncService.getQueueStats({ company: req.user.company, branch: branchId });
         const online = await syncService.isOnline();
 
         res.json({
@@ -185,7 +190,8 @@ router.post('/flush', protect, async (req, res, next) => {
         if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) {
             return res.status(403).json({ success: false, error: 'Only manager/employer' });
         }
-        const result = await syncService.flushQueue();
+        const branchId = req.user.role === 'employer' ? req.branch : req.user.branch;
+        const result = await syncService.flushQueue({ company: req.user.company, branch: branchId });
         res.json({ success: true, ...result });
     } catch (err) { next(err); }
 });
@@ -198,8 +204,8 @@ router.post('/retry', protect, async (req, res, next) => {
         if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) {
             return res.status(403).json({ success: false, error: 'Only manager/employer' });
         }
-        const branchId = req.user.branch || req.branch;
-        const result = await syncService.retryFailed(branchId);
+        const branchId = req.user.role === 'employer' ? req.branch : req.user.branch;
+        const result = await syncService.retryFailed({ company: req.user.company, branch: branchId });
         res.json({ success: true, ...result });
     } catch (err) { next(err); }
 });
@@ -212,9 +218,10 @@ router.get('/queue', protect, async (req, res, next) => {
         if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) {
             return res.status(403).json({ success: false, error: 'Only manager/employer' });
         }
-        const branchId = req.user.branch || req.branch;
+        const branchId = req.user.role === 'employer' ? req.branch : req.user.branch;
         const items = await SyncQueue.find({
-            branch: branchId,
+            company: req.user.company,
+            ...(branchId ? { branch: branchId } : {}),
             status: { $in: ['pending', 'failed', 'conflict'] }
         }).sort({ createdAt: -1 }).limit(100);
 
@@ -229,7 +236,7 @@ router.post('/resolve', protect, async (req, res, next) => {
         const { id, resolution, note } = req.body || {};
         if (!id || !resolution) return res.status(400).json({ success: false, error: 'id and resolution are required' });
         const actor = typeof req.user.toObject === 'function' ? req.user.toObject() : req.user;
-        const item = await syncService.resolveConflict(id, { ...actor, branch: req.user.branch || req.branch }, resolution, note);
+        const item = await syncService.resolveConflict(id, { ...actor, branch: req.user.role === 'employer' ? req.branch : req.user.branch }, resolution, note);
         res.json({ success: true, item });
     } catch (err) { next(err); }
 });

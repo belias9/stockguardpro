@@ -2,7 +2,7 @@ const inventoryApi = {
     list: (params) => api.get(`/inventory?${qs(params)}`),
     lowStock: () => api.get('/inventory/low-stock'),
     options: () => api.get('/inventory/options'),
-    storeOptions: () => api.get('/inventory/store-options'),
+    storeOptions: (params = {}) => api.get(`/inventory/store-options?${qs(params)}`),
     get: (id) => api.get(`/inventory/${id}`),
     create: (data) => api.post('/inventory', data),
     importItems: (data) => api.post('/inventory/import', data),

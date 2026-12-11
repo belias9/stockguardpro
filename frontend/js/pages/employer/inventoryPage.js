@@ -57,7 +57,7 @@ class InventoryPage {
         const c = document.getElementById('inv-table');
         if (!this.items.length) { c.innerHTML = ui.emptyState('No items', 'fa-box-open'); return; }
         const headers = [
-            { key: 'images', label: 'Photo', format: v => v?.[0] ? `<img src="${v[0]}" alt="Item" style="width:40px;height:40px;object-fit:cover;border-radius:4px">` : '-' },
+            { key: 'images', label: 'Photo', format: (v, r, i) => v?.[0] ? `<button class="p-0 border-0 bg-transparent" type="button" onclick="pageInventory.showImage(${i})" title="View or edit image"><img src="${v[0]}" alt="Item" style="width:52px;height:52px;object-fit:cover;border-radius:6px;cursor:zoom-in"></button>` : (this.canOperateStock() ? `<button class="btn btn-sm btn-secondary" type="button" onclick="pageInventory.showImageEdit(${i})" title="Add item image"><i class="fas fa-image"></i> Add image</button>` : '<span class="text-muted">No image</span>') },
             { key: 'itemCode', label: 'Code' },
             { key: 'name', label: 'Name' },
             { key: 'category', label: 'Category' },
@@ -256,6 +256,30 @@ class InventoryPage {
             ui.showToast('success', 'Saved', 'Inventory item updated');
             this.load();
         } catch (err) { ui.showToast('error', 'Could not save item', err.message); }
+    }
+
+    showImage(index) {
+        const item = this.items[index];
+        const image = item?.images?.[0];
+        if (!item || !image) return;
+        const editButton = this.canOperateStock() ? `<button class="btn btn-primary" onclick="pageInventory.showImageEdit(${index})"><i class="fas fa-edit"></i> Edit image</button>` : '';
+        ui.showModal(`Item image — ${utils.escapeHtml(item.name)}`, `<div style="text-align:center"><img src="${image}" alt="${utils.escapeHtml(item.name)}" style="max-width:100%;max-height:65vh;object-fit:contain;border-radius:8px"></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>${editButton}</div>`);
+    }
+
+    showImageEdit(index) {
+        const item = this.items[index];
+        if (!item || !this.canOperateStock()) return;
+        ui.showModal(`Edit image — ${utils.escapeHtml(item.name)}`, `<div class="form-group"><label>Choose a new image</label><input type="file" id="inventory-image-edit" accept="image/*" capture="environment"><small>JPEG, PNG, or WebP; maximum 800 KB.</small></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageInventory.saveImage(${index})">Save image</button></div>`);
+    }
+
+    async saveImage(index) {
+        const item = this.items[index];
+        try {
+            const image = await utils.readImageFile('inventory-image-edit');
+            if (!image) return ui.showToast('warning', 'Image required', 'Choose an image before saving.');
+            await inventoryApi.update(item._id, { images: [image] });
+            ui.closeModal(); ui.showToast('success', 'Image updated', 'The inventory image was saved.'); await this.load();
+        } catch (err) { ui.showToast('error', 'Could not update image', err.message); }
     }
 
     showSetSellingPrice(index) {

@@ -76,6 +76,8 @@ router.post('/refresh', [
 // ============================================================
 // POST /api/auth/register-company
 // ============================================================
+router.get('/captcha-config', (req, res) => res.json({ success: true, enabled: process.env.REQUIRE_CAPTCHA === 'true', provider: process.env.CAPTCHA_PROVIDER || 'hcaptcha', siteKey: process.env.REQUIRE_CAPTCHA === 'true' ? (process.env.CAPTCHA_SITE_KEY || '') : '' }));
+
 router.post('/register-company', [
     body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Company name 2-100 characters'),
     body('email').isEmail().normalizeEmail().withMessage('Valid email required'),
@@ -83,6 +85,7 @@ router.post('/register-company', [
     body('password').isLength({ min: 8 }).withMessage('Password must be at least 8 characters')
 ], validate, async (req, res, next) => {
     try {
+        await authService.verifyCaptcha(req, req.body.captchaToken);
         const result = await authService.registerCompany(req, req.body);
         sendTokens(res, result, 201);
     } catch (err) {
@@ -167,7 +170,7 @@ router.get('/profile', protect, async (req, res, next) => {
         const Warehouse = require('../../models/Warehouse');
         const user = await User.findById(req.user._id);
         const [managedBranches, managedWarehouses] = await Promise.all([
-            Branch.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+            Branch.find({ company: user.company, isActive: true, $or: [{ manager: user._id }, { _id: { $in: user.managedBranches || [] } }] }).select('name code').lean(),
             Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
         ]);
         res.json({ success: true, user: { ...user.toPublicJSON(), managedBranches, managedWarehouses } });
@@ -222,6 +225,22 @@ router.get('/verify-email/:token', async (req, res, next) => {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
     }
+});
+
+router.post('/verify-email-code', [
+    body('email').isEmail().normalizeEmail(),
+    body('code').isLength({ min: 6, max: 6 }).isNumeric()
+], validate, async (req, res, next) => {
+    try { const result = await authService.verifyEmailCode(req, req.body.email, req.body.code); res.json(result); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/resend-email-code', authLimiter, [body('email').isEmail().normalizeEmail()], validate, async (req, res, next) => {
+    try {
+        const user = await require('../../models/User').findOne({ email: req.body.email }).select('_id emailVerified');
+        if (user && !user.emailVerified) await authService.sendVerificationCode(req, user._id);
+        res.json({ success: true, message: 'If the email is registered and unverified, a new code has been sent.' });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 

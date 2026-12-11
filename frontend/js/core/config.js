@@ -19,6 +19,9 @@ const CONFIG = {
     API_BASE_URL: apiBaseUrl,
     SOCKET_URL: backendOrigin,
     APP_VERSION: '1.0.0',
+    // Core ERP release defaults. The backend is the authoritative gate;
+    // these values prevent disabled modules from appearing in the UI.
+    FEATURES: { AI: false, WHATSAPP: false },
 
     CURRENCY: 'XAF',
     CURRENCY_SYMBOL: 'XAF ',

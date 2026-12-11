@@ -7,7 +7,7 @@ const Receipt = require('../models/Receipt');
 const Inventory = require('../models/Inventory');
 const PreRecord = require('../models/PreRecord');
 const AccountingEntry = require('../models/AccountingEntry');
-const { getPredictions, projectDailyRunRate } = require('../services/predictiveAnalyticsService');
+const { getPredictions, projectDailyRunRate, calendarize, evaluateHoldout, evaluateRollingOrigins } = require('../services/predictiveAnalyticsService');
 
 describe('inventory replenishment prediction', () => {
     beforeEach(() => jest.clearAllMocks());
@@ -45,5 +45,46 @@ describe('inventory replenishment prediction', () => {
         const volatile = projectDailyRunRate([{ amount: 0 }, { amount: 1000 }], 'amount', 2, 1);
         expect(volatile.approximate95PercentRange.low).toBe(0);
         expect(volatile.approximate95PercentRange.high).toBeGreaterThan(volatile.projectedTotal);
+    });
+
+    test('calendarizes zero-activity days before fitting time trends', () => {
+        const series = calendarize([
+            { _id: '2026-01-01', revenue: 100, receipts: 1 },
+            { _id: '2026-01-03', revenue: 300, receipts: 2 }
+        ], 'revenue', new Date('2026-01-01T00:00:00.000Z'), new Date('2026-01-03T00:00:00.000Z'), ['receipts']);
+        expect(series).toEqual([
+            { _id: '2026-01-01', revenue: 100, receipts: 1 },
+            { _id: '2026-01-02', revenue: 0, receipts: 0 },
+            { _id: '2026-01-03', revenue: 300, receipts: 2 }
+        ]);
+    });
+
+    test('holdout evaluates the trend method against a historical-average baseline', () => {
+        const evaluation = evaluateHoldout(Array.from({ length: 30 }, (_, index) => ({ amount: 100 + index * 2 })), 'amount', 7);
+        expect(evaluation).toMatchObject({ available: true, method: expect.stringContaining('linear trend'), holdoutDays: 7, improvesOnAverageBaseline: true, evaluatedObservations: 7 });
+        expect(evaluation.meanAbsoluteError).toBeLessThan(evaluation.baselineMeanAbsoluteError);
+    });
+
+    test('evaluates weekday effects on a chronological holdout without fitting the holdout', () => {
+        const start = new Date('2026-01-01T00:00:00.000Z');
+        const rows = Array.from({ length: 100 }, (_, index) => {
+            const day = new Date(start.getTime() + index * 86400000);
+            const weekday = day.getUTCDay();
+            return { _id: day.toISOString().slice(0, 10), amount: 100 + weekday * 20 };
+        });
+        const evaluation = evaluateHoldout(rows, 'amount', 14);
+        expect(evaluation.weekdaySeasonalEvaluation).toMatchObject({ available: true, method: expect.stringContaining('training window'), meanAbsoluteError: 0, improvesOnAverageBaseline: true, improvesOnTrend: true, trainingDays: 86 });
+    });
+
+    test('uses expanding-window rolling-origin tests to evaluate weekday seasonality across multiple periods', () => {
+        const start = new Date('2026-01-01T00:00:00.000Z');
+        const rows = Array.from({ length: 120 }, (_, index) => {
+            const day = new Date(start.getTime() + index * 86400000);
+            const weekday = day.getUTCDay();
+            return { _id: day.toISOString().slice(0, 10), amount: 100 + weekday * 20 };
+        });
+        const result = evaluateRollingOrigins(rows, 'amount', 14, 3);
+        expect(result).toMatchObject({ available: true, folds: 3, holdoutDaysPerFold: 14, evaluatedObservations: 42, weekdaySeasonal: { available: true, folds: 3, evaluatedObservations: 42, meanAbsoluteError: 0, improvesOnBaseline: true } });
+        expect(evaluateRollingOrigins(rows.slice(0, 55), 'amount', 14, 3)).toMatchObject({ available: false });
     });
 });

@@ -2,8 +2,9 @@ class WarehousesPage {
     constructor() { this.warehouses = []; this.branches = []; }
 
     async render(container) {
+        this.inventoryLocked = await inventoryModeGuard.isLocked();
         const manager = auth.user?.role !== 'employer';
-        container.innerHTML = `
+        container.innerHTML = `${inventoryModeGuard.notice(this.inventoryLocked)}
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-warehouse"></i> Warehouses</h3>
@@ -45,7 +46,7 @@ class WarehousesPage {
         ];
         const actions = [{ icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
         if (auth.user?.role === 'employer') actions.unshift({ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageWarehouses.confirmDeactivate' });
-        c.innerHTML = ui.generateTable(headers, this.warehouses, { actions });
+        c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.warehouses, { actions }), this.inventoryLocked);
     }
 
     showCreate() {

@@ -83,7 +83,7 @@ class ReportsPage {
                     </div>
                     <div class="stat-card">
                         <div class="stat-icon success"><i class="fas fa-money-bill"></i></div>
-                        <div class="stat-content"><div class="stat-value">${ui.formatCurrency(sales.totalSold || 0)}</div><div class="stat-label">Total Sold</div></div>
+                        <div class="stat-content"><div class="stat-value">${ui.formatCurrency(sales.totalSold || 0)}</div><div class="stat-label">Collected, including tax</div></div>
                     </div>
                     <div class="stat-card">
                         <div class="stat-icon info"><i class="fas fa-chart-line"></i></div>
@@ -94,7 +94,7 @@ class ReportsPage {
                         <div class="stat-content"><div class="stat-value">${(sales.profitMargin || 0).toFixed(1)}%</div><div class="stat-label">Margin</div></div>
                     </div>
                 </div>
-                <div class="card mt-3"><div class="card-header"><h4><i class="fas fa-chart-pie"></i> Performance charts</h4></div><div class="card-body"><div class="grid-2 gap-3">${this.bar('Sales', sales.totalSold, Math.max(1, sales.totalSold), true)}${this.bar('Profit', sales.profit, Math.max(1, sales.totalSold), true)}${this.bar('Margin', sales.profitMargin, 100, false)}${this.bar('Transactions', sales.transactionCount, Math.max(1, sales.transactionCount), false)}</div>${this.pie('Sales composition',[['Profit',sales.profit],['Cost',Math.max(0,(sales.totalSold||0)-(sales.profit||0))]])}</div></div>
+                <div class="card mt-3"><div class="card-header"><h4><i class="fas fa-chart-pie"></i> Performance charts</h4></div><div class="card-body"><p>Revenue excluding recorded tax: ${ui.formatCurrency(sales.revenueExcludingTax || 0)}</p><div class="grid-2 gap-3">${this.bar('Revenue, excluding tax', sales.revenueExcludingTax, Math.max(1, sales.revenueExcludingTax), true)}${this.bar('Gross profit', sales.profit, Math.max(1, sales.revenueExcludingTax), true)}${this.bar('Margin', sales.profitMargin, 100, false)}${this.bar('Transactions', sales.transactionCount, Math.max(1, sales.transactionCount), false)}</div>${this.pie('Revenue composition',[['Gross profit',sales.profit],['Cost of sales',sales.totalCost]])}</div></div>
             `;
         } catch (err) {
             document.getElementById('structure-value').innerHTML = ui.errorState(err.message);

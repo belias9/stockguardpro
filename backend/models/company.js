@@ -97,6 +97,11 @@ const companySchema = new mongoose.Schema({
         lateDeductionRate: { type: Number, default: 0.5 },  // % of daily rate per hour late
         lateDeductionAmount: { type: Number, default: 0, min: 0 },
         lateGraceMinutes: { type: Number, default: 15 },     // grace period before deducting
+        autoDeductEarlyDeparture: { type: Boolean, default: false },
+        earlyDepartureDeductionMode: { type: String, enum: ['percentage', 'fixed'], default: 'percentage' },
+        earlyDepartureDeductionRate: { type: Number, default: 0, min: 0, max: 1 },
+        earlyDepartureDeductionAmount: { type: Number, default: 0, min: 0 },
+        earlyDepartureGraceMinutes: { type: Number, default: 0, min: 0, max: 240 },
         // Receipt rules
         receiptWhatsAppThreshold: {
             type: Number,

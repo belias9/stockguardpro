@@ -6,6 +6,7 @@ const auditHelper = require('../../utils/auditHelper');
 const User = require('../../models/User');
 const Customization = require('../../models/Customization');
 const PlatformSetting = require('../../models/PlatformSetting');
+const localServerActivationService = require('../../services/localServerActivationService');
 
 // Company name and logo are non-sensitive tenant branding needed by every
 // authenticated role for the application shell.
@@ -41,6 +42,13 @@ router.get('/languages', protect, async (req, res, next) => {
 });
 
 router.use(protect, authorize('employer'));
+
+router.post('/local-server-activation/request', async (req, res, next) => {
+    try {
+        const result = await localServerActivationService.requestActivation({ company: req.user.company, requestedBy: req.user._id, serverName: req.body.serverName, serverId: req.body.serverId, branchIds: req.body.branchIds });
+        res.status(201).json({ success: true, request: { id: result._id, status: result.status, serverName: result.serverName, serverId: result.serverId, requestedBranches: result.requestedBranches } });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
 
 router.get('/profile', async (req, res, next) => {
     try {
@@ -138,16 +146,17 @@ router.put('/settings', async (req, res, next) => {
             if (typeof input[key] !== 'boolean') return res.status(400).json({ success: false, error: `${key} must be true or false` });
             set(key, input[key]);
         }
-        for (const key of ['absenceDeductionRate', 'lateDeductionRate']) if (input[key] !== undefined) {
+        for (const key of ['absenceDeductionRate', 'lateDeductionRate', 'earlyDepartureDeductionRate']) if (input[key] !== undefined) {
             const value = Number(input[key]); if (!Number.isFinite(value) || value < 0 || value > 1) return res.status(400).json({ success: false, error: `${key} must be between 0 and 1` }); set(key, value);
         }
-        for (const key of ['absenceDeductionAmount', 'lateDeductionAmount']) if (input[key] !== undefined) {
+        for (const key of ['absenceDeductionAmount', 'lateDeductionAmount', 'earlyDepartureDeductionAmount']) if (input[key] !== undefined) {
             const value = Number(input[key]); if (!Number.isFinite(value) || value < 0) return res.status(400).json({ success: false, error: `${key} must be a non-negative amount` }); set(key, value);
         }
-        for (const key of ['absenceDeductionMode', 'lateDeductionMode']) if (input[key] !== undefined) {
+        for (const key of ['absenceDeductionMode', 'lateDeductionMode', 'earlyDepartureDeductionMode']) if (input[key] !== undefined) {
             if (!['percentage', 'fixed'].includes(input[key])) return res.status(400).json({ success: false, error: `${key} must be percentage or fixed` }); set(key, input[key]);
         }
         if (input.lateGraceMinutes !== undefined) { const n=Number(input.lateGraceMinutes); if (!Number.isInteger(n)||n<0||n>240) return res.status(400).json({ success:false,error:'Late grace period must be 0 to 240 minutes' }); set('lateGraceMinutes',n); }
+        if (input.earlyDepartureGraceMinutes !== undefined) { const n=Number(input.earlyDepartureGraceMinutes); if (!Number.isInteger(n)||n<0||n>240) return res.status(400).json({ success:false,error:'Early departure grace period must be 0 to 240 minutes' }); set('earlyDepartureGraceMinutes',n); }
         for (const key of ['receiptWhatsAppThreshold', 'advanceManagerLimit', 'advanceMonthlyCap', 'advanceBaseSalaryPercent']) if (input[key] !== undefined) {
             const n=Number(input[key]); if (!Number.isFinite(n)||n<0) return res.status(400).json({ success:false,error:`${key} must be a non-negative number` }); set(key,n);
         }

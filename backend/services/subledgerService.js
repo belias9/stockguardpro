@@ -2,6 +2,7 @@ const SubledgerEntry = require('../models/SubledgerEntry');
 const ExchangeRate = require('../models/ExchangeRate');
 
 function cents(value) { return Math.round(Number(value) * 100) / 100; }
+function entryBalance(partyType, debit, credit) { return cents(partyType === 'customer' ? Number(debit || 0) - Number(credit || 0) : Number(credit || 0) - Number(debit || 0)); }
 
 async function getRate({ company, date, fromCurrency, toCurrency }) {
     if (fromCurrency === toCurrency) return 1;
@@ -36,11 +37,11 @@ async function getAging({ company, partyType, branch, asOf = new Date() }) {
         const key = row.partyType === 'customer' ? String(row.customer?._id || row.reference || 'unknown') : row.supplierReference || row.supplierName || 'unknown';
         const name = row.partyType === 'customer' ? (row.customer?.name || 'Unknown customer') : (row.supplierName || 'Unknown supplier');
         const item = byParty.get(key) || { key, name, partyType, current: 0, '1_30': 0, '31_60': 0, '61_90': 0, '90_plus': 0, balance: 0 };
-        const amount = cents(row.debit - row.credit);
+        const amount = entryBalance(partyType, row.debit, row.credit);
         const days = row.dueDate ? Math.floor((new Date(asOf) - new Date(row.dueDate)) / 86400000) : 0;
         item[agingBucket(days)] = cents(item[agingBucket(days)] + amount); item.balance = cents(item.balance + amount); byParty.set(key, item);
     }
     return [...byParty.values()].filter(row => Math.abs(row.balance) >= 0.01);
 }
 
-module.exports = { cents, getRate, createEntry, agingBucket, getAging, calculateRevaluation };
+module.exports = { cents, entryBalance, getRate, createEntry, agingBucket, getAging, calculateRevaluation };

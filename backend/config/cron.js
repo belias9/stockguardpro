@@ -5,6 +5,7 @@
 const cron = require('node-cron');
 const logger = require('../utils/logger');
 const { spawn } = require('child_process');
+const { features: runtimeFeatures } = require('./featureAvailability');
 
 function startCronJobs() {
     if (process.env.BACKUP_SCHEDULE_ENABLED === 'true') {
@@ -63,36 +64,40 @@ function startCronJobs() {
         } catch (err) { logger.error('[Cron] Stale purchase confirmation recovery failed:', err.message); }
     });
 
-    cron.schedule('0 * * * *', async () => {
-        try {
-            const result = await require('../services/aiMonitoringService').runScheduledReports();
-            if (result.generated) logger.info('[Cron] Scheduled AI management reports generated', result);
-        } catch (err) { logger.error('[Cron] Scheduled AI reports failed:', err.message); }
-    });
+    if (runtimeFeatures.ai) {
+        cron.schedule('0 * * * *', async () => {
+            try {
+                const result = await require('../services/aiMonitoringService').runScheduledReports();
+                if (result.generated) logger.info('[Cron] Scheduled AI management reports generated', result);
+            } catch (err) { logger.error('[Cron] Scheduled AI reports failed:', err.message); }
+        });
 
-    cron.schedule('*/5 * * * *', async () => {
-        try { const result = await require('../services/aiMonitoringService').processReportDeliveries(); if (result.sent || result.failed) logger.info('[Cron] AI report deliveries processed', result); }
-        catch (err) { logger.error('[Cron] AI report delivery processing failed:', err.message); }
-    });
+        cron.schedule('*/5 * * * *', async () => {
+            try { const result = await require('../services/aiMonitoringService').processReportDeliveries(); if (result.sent || result.failed) logger.info('[Cron] AI report deliveries processed', result); }
+            catch (err) { logger.error('[Cron] AI report delivery processing failed:', err.message); }
+        });
 
-    cron.schedule('*/5 * * * *', async () => {
-        try {
-            const result = await require('../services/aiAnalysisQueueService').processPending();
-            if (result.processed) logger.info('[Cron] Queued AI explanations processed', result);
-        } catch (err) { logger.error('[Cron] Queued AI analysis failed:', err.message); }
-    });
+        cron.schedule('*/5 * * * *', async () => {
+            try {
+                const result = await require('../services/aiAnalysisQueueService').processPending();
+                if (result.processed) logger.info('[Cron] Queued AI explanations processed', result);
+            } catch (err) { logger.error('[Cron] Queued AI analysis failed:', err.message); }
+        });
+    }
 
     cron.schedule('*/5 * * * *', async () => {
         try { await require('../services/healthHistoryService').recordSnapshot(); }
         catch (err) { logger.error('[Cron] Health history snapshot failed:', err.message); }
     });
 
-    cron.schedule('*/15 * * * *', async () => {
-        try {
-            const result = await require('../services/aiMonitoringService').runScheduledMonitoring();
-            if (result.checked) logger.info('[Cron] AI monitoring completed', result);
-        } catch (err) { logger.error('[Cron] AI monitoring failed:', err.message); }
-    });
+    if (runtimeFeatures.ai) {
+        cron.schedule('*/15 * * * *', async () => {
+            try {
+                const result = await require('../services/aiMonitoringService').runScheduledMonitoring();
+                if (result.checked) logger.info('[Cron] AI monitoring completed', result);
+            } catch (err) { logger.error('[Cron] AI monitoring failed:', err.message); }
+        });
+    }
 
     logger.info('[Cron] Jobs started');
 }

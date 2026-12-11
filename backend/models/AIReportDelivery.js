@@ -16,4 +16,6 @@ const schema = new mongoose.Schema({
 }, { versionKey: false });
 
 schema.index({ company: 1, frequency: 1, periodKey: 1, channel: 1, recipient: 1 }, { unique: true });
+schema.index({ company: 1, branch: 1, createdAt: -1 });
+schema.index({ status: 1, channel: 1, createdAt: 1 });
 module.exports = mongoose.model('AIReportDelivery', schema);

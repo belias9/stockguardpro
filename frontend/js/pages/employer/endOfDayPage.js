@@ -48,8 +48,9 @@
             <div class="grid-2 gap-3">
                 ${this.section('Cashier', 'fa-money-bill', [
                     { label: 'Transactions', value: sales.transactionCount || 0 },
-                    { label: 'Total Sold', value: ui.formatCurrency(sales.totalSold || 0) },
-                    { label: 'Profit', value: ui.formatCurrency(sales.profit || 0) },
+                    { label: 'Collected (including tax)', value: ui.formatCurrency(sales.totalSold || 0) },
+                    { label: 'Revenue excluding tax', value: ui.formatCurrency(sales.revenueExcludingTax || 0) },
+                    { label: 'Gross profit excluding tax', value: ui.formatCurrency(sales.profit || 0) },
                     { label: 'Margin', value: (sales.profitMargin || 0).toFixed(1) + '%' }
                 ])}
                 ${this.section('Inventory', 'fa-boxes', [
@@ -75,7 +76,7 @@
                     { label: 'Complaints', value: o.communication.pendingComplaints }
                 ])}
             </div>
-            <div class="card mt-4"><div class="card-header"><h3><i class="fas fa-chart-pie"></i> End-of-day indicators</h3></div><div class="card-body"><div class="grid-2 gap-3">${this.bar('Attendance rate', o.attendance.attendanceRate, 100, '%')}${this.bar('Sales', sales.totalSold, Math.max(1, sales.totalSold), '')}${this.bar('Profit margin', sales.profitMargin, 100, '%')}${this.bar('Low-stock pressure', o.inventory.totalItems ? o.inventory.lowStock / o.inventory.totalItems * 100 : 0, 100, '%')}</div>${this.pie('Attendance mix',[['Present',o.attendance.presentToday],['Absent',o.attendance.absentToday]])}</div></div>
+            <div class="card mt-4"><div class="card-header"><h3><i class="fas fa-chart-pie"></i> End-of-day indicators</h3></div><div class="card-body"><div class="grid-2 gap-3">${this.bar('Attendance rate', o.attendance.attendanceRate, 100, '%')}${this.bar('Revenue excluding tax', sales.revenueExcludingTax, Math.max(1, sales.revenueExcludingTax), '')}${this.bar('Profit margin', sales.profitMargin, 100, '%')}${this.bar('Low-stock pressure', o.inventory.totalItems ? o.inventory.lowStock / o.inventory.totalItems * 100 : 0, 100, '%')}</div>${this.pie('Attendance mix',[['Present',o.attendance.presentToday],['Absent',o.attendance.absentToday]])}</div></div>
             <div class="mt-4 flex gap-2">
                 <button class="btn btn-primary" onclick="pageEndOfDay.downloadFull()">
                     <i class="fas fa-download"></i> Download Full Report
@@ -149,7 +150,7 @@
         const sales = s.sales || {};
         
         let csv = `StockGuardPro — End of Day Report\n${new Date().toLocaleString()}\n\n`;
-        csv += `CASHIER\nTransactions,${sales.transactionCount || 0}\nTotal Sold,${sales.totalSold || 0}\nProfit,${sales.profit || 0}\nMargin,${sales.profitMargin || 0}%\n\n`;
+        csv += `CASHIER\nTransactions,${sales.transactionCount || 0}\nCollected Including Tax,${sales.totalSold || 0}\nRevenue Excluding Tax,${sales.revenueExcludingTax || 0}\nGross Profit Excluding Tax,${sales.profit || 0}\nMargin,${sales.profitMargin || 0}%\n\n`;
         csv += `INVENTORY\nTotal Items,${o.inventory.totalItems}\nLow Stock,${o.inventory.lowStock}\nValue,${o.inventory.totalValue}\n\n`;
         csv += `ATTENDANCE\nPresent,${o.attendance.presentToday}\nAbsent,${o.attendance.absentToday}\nRate,${o.attendance.attendanceRate}%\n\n`;
         csv += `WITHDRAWALS\nPending,${o.withdrawals.pending}\nToday,${o.withdrawals.today}\n\n`;

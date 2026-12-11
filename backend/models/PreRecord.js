@@ -53,6 +53,9 @@ const preRecordSchema = new mongoose.Schema({
     expectedDeliveryDate: { type: Date, default: null, index: true },
     deliveredAt: { type: Date, default: null },
     deliveryStatus: { type: String, enum: ['not_scheduled', 'scheduled', 'delivered', 'late'], default: 'not_scheduled', index: true },
+    deliveryQuality: { type: String, enum: ['unknown', 'acceptable', 'issues'], default: 'unknown', index: true },
+    deliveryQualityNotes: { type: String, trim: true, maxlength: 1000, default: '' },
+    deliveryReviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 
     // ============ Status ============
     status: { type: String, enum: STATUS, default: 'pending', index: true },
@@ -86,6 +89,7 @@ preRecordSchema.index({ branch: 1, status: 1 });
 preRecordSchema.index({ buyer: 1, createdAt: -1 });
 preRecordSchema.index({ warehouse: 1, status: 1 });
 preRecordSchema.index({ company: 1, supplier: 1, purchaseDate: -1 });
+preRecordSchema.index({ company: 1, 'supplier.name': 1, status: 1, expectedDeliveryDate: 1 });
 
 // ============================================================
 // Pre-validate: generate ID + totals + validate last item has image
@@ -163,6 +167,11 @@ preRecordSchema.methods.toPublicJSON = function (viewerRole = 'shop_buyer') {
         totalItems: this.totalItems,
         receiptImageUrl: this.receiptImageUrl,
         supplier: this.supplier,
+        expectedDeliveryDate: this.expectedDeliveryDate,
+        deliveredAt: this.deliveredAt,
+        deliveryStatus: this.deliveryStatus,
+        deliveryQuality: this.deliveryQuality,
+        deliveryQualityNotes: this.deliveryQualityNotes,
         confirmation: this.confirmation,
         purchaseDate: this.purchaseDate,
         createdAt: this.createdAt

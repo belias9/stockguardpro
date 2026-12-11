@@ -24,6 +24,7 @@ const aiApi = {
     generalManagerInventory: (days = 30) => api.get(`/ai/general-manager/inventory-intelligence?days=${encodeURIComponent(days)}`),
     generalManagerStockDistribution: (days = 30) => api.get(`/ai/general-manager/stock-distribution?days=${encodeURIComponent(days)}`),
     generalManagerReport: () => api.get('/ai/general-manager/report'),
+    generalManagerReportDeliveries: () => api.get('/ai/general-manager/report-deliveries'),
     generalManagerStatus: () => api.get('/ai/general-manager/status'),
     queuedAnalyses: () => api.get('/ai/general-manager/queued-analyses'),
     scanReceiptInvestigations: (days = 30) => api.post('/ai/general-manager/receipt-investigations/scan', { days }),

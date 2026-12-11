@@ -1,6 +1,5 @@
 # Dependencies
 node_modules/
-package-lock.json
 yarn.lock
 
 # Environment
@@ -8,6 +7,7 @@ yarn.lock
 .env.local
 .env.production
 .env.staging
+.env.backup*
 
 # Logs
 logs/

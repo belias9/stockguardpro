@@ -11,6 +11,15 @@ const { notifyUsers } = require('./notificationService');
 const businessIntelligence = require('./businessIntelligenceService');
 const { AI_SERVICE_KEYS } = require('./ai/planServiceCatalog');
 
+function isoWeekKey(value) {
+    const date = new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+    date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+    const year = date.getUTCFullYear();
+    const yearStart = new Date(Date.UTC(year, 0, 1));
+    const week = Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+    return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
 async function runScheduledReports() {
     const configs = await AIConfig.find({ enabled: true, automation: true }).lean();
     let generated = 0;
@@ -22,17 +31,36 @@ async function runScheduledReports() {
         if (now.getUTCHours() !== scheduleHour) continue;
         const weeklyDay = Number.isInteger(config.weeklyReportDayUtc) ? config.weeklyReportDayUtc : 1;
         const monthlyDay = Number.isInteger(config.monthlyReportDayUtc) ? config.monthlyReportDayUtc : 1;
-        const frequency = schedules.monthly && now.getUTCDate() === monthlyDay ? 'monthly' : schedules.weekly && day === weeklyDay ? 'weekly' : schedules.daily ? 'daily' : null;
-        if (!frequency) continue;
-        const periodKey = frequency === 'monthly' ? `${now.getUTCFullYear()}-${now.getUTCMonth() + 1}` : frequency === 'weekly' ? `${now.getUTCFullYear()}-W${Math.ceil((now.getUTCDate() + 6) / 7)}` : now.toISOString().slice(0, 10);
-        const duplicate = await AIActivity.exists({ company: config.company, action: 'scheduled_management_report', 'metadata.periodKey': periodKey });
-        if (duplicate) continue;
+        const frequencies = [];
+        if (schedules.monthly && now.getUTCDate() === monthlyDay) frequencies.push('monthly');
+        if (schedules.weekly && day === weeklyDay) frequencies.push('weekly');
+        if (schedules.daily) frequencies.push('daily');
+        if (!frequencies.length) continue;
         const employer = await User.findOne({ company: config.company, role: 'employer', isActive: true }).select('_id company role').lean();
         if (!employer) continue;
+        for (const frequency of frequencies) {
+        const periodKey = frequency === 'monthly' ? `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}` : frequency === 'weekly' ? isoWeekKey(now) : now.toISOString().slice(0, 10);
+        const duplicate = await AIActivity.exists({ company: config.company, action: 'scheduled_management_report', 'metadata.periodKey': periodKey });
+        if (duplicate) continue;
         try {
             const assessment = await require('./ai/generalManagerCore').getAssessment({ user: employer, branch: null }, config, { days: frequency === 'monthly' ? 31 : frequency === 'weekly' ? 7 : 1 });
             const delivery = config.reportDelivery || { inApp: true, email: false, whatsapp: false };
-            const activity = await AIActivity.create({ company: config.company, action: 'scheduled_management_report', status: 'completed', source: 'deterministic', resultSummary: `Generated ${frequency} management report`, metadata: { frequency, periodKey, generatedAt: now, assessmentPeriod: assessment.period, delivery: { inApp: delivery.inApp !== false, email: !!delivery.email, whatsapp: !!delivery.whatsapp, emailRecipients: delivery.emailRecipients || [], externalDelivery: 'pending_provider_configuration' } } });
+            const report = assessment.classifications || {};
+            const calculations = report.calculatedStatistics || {};
+            const facts = report.verifiedFacts || {};
+            const predictions = report.predictions || null;
+            const recommendations = (report.recommendations || []).slice(0, 10);
+            const anomalies = (report.unverifiedAnomalies || []).slice(0, 10);
+            const summaryParts = [
+                `${frequency[0].toUpperCase()}${frequency.slice(1)} management report for ${periodKey}.`,
+                calculations.revenue !== undefined ? `Confirmed revenue: ${calculations.revenue}.` : null,
+                calculations.grossProfit !== undefined ? `Recorded gross profit: ${calculations.grossProfit}.` : null,
+                calculations.approvedOperatingExpenses !== undefined ? `Approved operating expenses: ${calculations.approvedOperatingExpenses}.` : null,
+                calculations.confirmedPurchaseSpend !== undefined ? `Confirmed purchase spend: ${calculations.confirmedPurchaseSpend}.` : null,
+                facts.lowStockItems !== undefined ? `Low-stock items: ${facts.lowStockItems}; out of stock: ${facts.outOfStockItems}.` : null,
+                anomalies.length ? `Review signals: ${anomalies.map(item => item.title).join('; ')}.` : 'No unverified anomaly signals were generated.'
+            ].filter(Boolean);
+            const activity = await AIActivity.create({ company: config.company, action: 'scheduled_management_report', status: 'completed', source: 'deterministic', resultSummary: summaryParts.join(' ').slice(0, 1900), metadata: { frequency, periodKey, generatedAt: now, assessmentPeriod: assessment.period, report: { verifiedFacts: facts, calculatedStatistics: calculations, predictions, recommendations, unverifiedAnomalies: anomalies }, delivery: { inApp: delivery.inApp !== false, email: !!delivery.email, whatsapp: !!delivery.whatsapp, emailRecipients: delivery.emailRecipients || [], externalDelivery: 'pending_provider_configuration' } } });
             const deliveryRows = [];
             if (delivery.inApp !== false) deliveryRows.push({ channel: 'in_app', recipient: String(employer._id) });
             if (delivery.email) for (const recipient of delivery.emailRecipients || []) deliveryRows.push({ channel: 'email', recipient: String(recipient).slice(0, 200) });
@@ -41,6 +69,7 @@ async function runScheduledReports() {
             generated++;
         } catch (error) {
             await AIActivity.create({ company: config.company, action: 'scheduled_management_report', status: 'failed', source: 'deterministic', resultSummary: String(error.message || 'Report generation failed').slice(0, 2000), metadata: { frequency, periodKey } });
+        }
         }
     }
     return { generated };

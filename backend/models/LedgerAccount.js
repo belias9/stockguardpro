@@ -5,6 +5,7 @@ const ledgerAccountSchema = new mongoose.Schema({
     code: { type: String, required: true, trim: true, uppercase: true },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     type: { type: String, enum: ['asset', 'liability', 'equity', 'income', 'expense'], required: true },
+    cashFlowCategory: { type: String, enum: ['operating', 'investing', 'financing', 'unclassified'], default: 'unclassified' },
     isSystem: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true }
 }, { timestamps: true });

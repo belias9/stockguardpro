@@ -66,6 +66,7 @@ const endOfDayReportSchema = new mongoose.Schema({
         totalSessions: { type: Number, default: 0 },
         totalTransactions: { type: Number, default: 0 },
         totalReceived: { type: Number, default: 0, min: 0 },
+        revenueExcludingTax: { type: Number, default: 0, min: 0 },
         totalCost: { type: Number, default: 0, min: 0 },        // employer only
         totalProfit: { type: Number, default: 0 },              // employer only
         profitMargin: { type: Number, default: 0 },             // employer only
@@ -75,7 +76,9 @@ const endOfDayReportSchema = new mongoose.Schema({
             cashierName: String,
             transactions: Number,
             totalReceived: Number,
+            revenueExcludingTax: Number,
             totalProfit: Number,
+            profitMargin: Number,
             disputed: Number
         }]
     },

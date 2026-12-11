@@ -17,6 +17,15 @@ const { nextSequentialCode } = require('./sequenceService');
 const { getViewerRole } = require('./inventoryService');
 const notificationService = require('./notificationService');
 const customerService = require('./customerService');
+const ledgerService = require('./ledgerService');
+
+function calculateConfiguredTax(taxableBase, taxRule) {
+    if (!taxRule) return { amount: 0, inclusive: false };
+    const base = Math.max(0, Number(taxableBase) || 0);
+    const rate = Number(taxRule.rate) || 0;
+    const amount = taxRule.inclusive ? base * rate / (100 + rate) : base * rate / 100;
+    return { amount: Math.round(amount * 100) / 100, inclusive: !!taxRule.inclusive };
+}
 
 // ============================================================
 // List receipts
@@ -116,8 +125,7 @@ async function createReceipt(req, data) {
         const configuredTax = taxCode ? configuredTaxRates.get(taxCode) : null;
         if (taxCode && !configuredTax) throw { status: 400, message: `Tax code ${taxCode} is not configured for this company` };
         const taxableBase = Math.max(0, qty * price - discount);
-        const suppliedTax = item.tax !== undefined && item.tax !== '' ? Number(item.tax) : null;
-        const tax = suppliedTax !== null ? suppliedTax : configuredTax ? Math.round(taxableBase * configuredTax.rate) / 100 : 0;
+        const { amount: tax, inclusive: taxInclusive } = calculateConfiguredTax(taxableBase, configuredTax);
 
         if (qty <= 0) throw { status: 400, message: `Invalid quantity for ${inv.name}` };
         if (qty > inv.quantity) throw { status: 409, message: `Insufficient stock for ${inv.name}. Available: ${inv.quantity}` };
@@ -128,7 +136,7 @@ async function createReceipt(req, data) {
             hasBelowPriceItems = true;
         }
 
-        const lineTotal = qty * price - discount + tax;
+        const lineTotal = qty * price - discount + (taxInclusive ? 0 : tax);
 
         const originLocation = inv.locationType === 'store'
             ? await Store.findOne({ _id: inv.store, company: req.user.company }).select('name')
@@ -148,6 +156,8 @@ async function createReceipt(req, data) {
             discount,
             tax,
             taxCode,
+            taxInclusive,
+            taxAccountCode: configuredTax?.accountCode || '2100',
             originWarehouse: inv.locationType === 'warehouse' ? inv.warehouse : null,
             originWarehouseName: inv.locationType === 'warehouse' ? (originLocation?.name || '') : '',
             originStore: inv.locationType === 'store' ? inv.store : null,
@@ -175,7 +185,7 @@ async function createReceipt(req, data) {
         if (!current || quantity > current.quantity) throw { status: 409, message: `Insufficient stock for ${current?.name || 'an item'}. Available: ${current?.quantity ?? 0}, requested: ${quantity}` };
     }
 
-    const totalAmount = subtotal - totalDiscount + totalTax;
+    const totalAmount = Math.round(processedItems.reduce((sum, item) => sum + Number(item.totalPrice || 0), 0) * 100) / 100;
 
     const isInterWarehouse = originLocations.size > 1;
     const isInterBranch = originBranches.size > 1 || hasCrossBranchItems;
@@ -465,6 +475,48 @@ async function updateReceipt(req, id, data = {}) {
     return receipt.toPublicJSON(getViewerRole(req.user));
 }
 
+async function requestRefund(req, id, data = {}) {
+    const original = await Receipt.findOne({ _id: id, company: req.user.company }).populate('items.inventoryItem');
+    if (!original || original.receiptType === 'refund') throw { status: 404, message: 'Original sale receipt not found' };
+    if (!['finalized', 'refunded'].includes(original.status) || !original.stockDeducted) throw { status: 400, message: 'Only a finalized sale with deducted stock can be refunded' };
+    if (original.status === 'refunded') throw { status: 409, message: 'This receipt has already been refunded' };
+    if (req.user.role !== 'employer' && String(original.branch) !== String(req.user.branch) && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Refund must be requested from the source branch' };
+    const receiptId = await nextSequentialCode(Receipt, 'receiptId', req.user.company, 'RFD');
+    const refund = await Receipt.create({ company: original.company, branch: original.branch, receiptId, receiptType: 'refund', originalReceipt: original._id, items: original.items.map(item => item.toObject()), paymentMethod: original.paymentMethod, paymentStatus: 'confirmed', customer: original.customer, soldBy: req.user._id, soldByName: `${req.user.firstName} ${req.user.lastName}`, storeLocation: original.storeLocation, store: original.store, status: 'finalized', stockDeducted: false, createdBy: req.user._id, refundWorkflow: { state: 'pending_approval', requestedBy: req.user._id, requestedAt: new Date(), reason: String(data.reason || 'Customer return').trim().slice(0, 500) } });
+    await auditHelper.log(req, { action: 'REFUND_REQUESTED', entityType: 'Receipt', entityId: refund._id, entityName: refund.receiptId, changes: { originalReceipt: original.receiptId } });
+    return refund.toPublicJSON(getViewerRole(req.user));
+}
+
+async function approveRefund(req, id) {
+    const refund = await Receipt.findOne({ _id: id, company: req.user.company, receiptType: 'refund' });
+    if (!refund || refund.refundWorkflow?.state !== 'pending_approval') throw { status: 404, message: 'Pending refund not found' };
+    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Only a manager or employer can approve refunds' };
+    if (String(refund.requestedBy) === String(req.user._id)) throw { status: 400, message: 'The requester cannot approve their own refund' };
+    refund.refundWorkflow.state = 'approved'; refund.refundWorkflow.approvedBy = req.user._id; refund.refundWorkflow.approvedAt = new Date(); await refund.save();
+    return refund.toPublicJSON(getViewerRole(req.user));
+}
+
+async function confirmRefundReturn(req, id) {
+    const refund = await Receipt.findOne({ _id: id, company: req.user.company, receiptType: 'refund' });
+    if (!refund || refund.refundWorkflow?.state !== 'approved') throw { status: 404, message: 'Approved refund not found' };
+    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Only the source location manager or employer can confirm returned goods' };
+    if (req.user.role !== 'employer' && String(refund.branch) !== String(req.user.branch)) throw { status: 403, message: 'Return must be confirmed by the source branch manager' };
+    const session = await mongoose.startSession();
+    try { await session.withTransaction(async () => {
+        for (const line of refund.items) {
+            const item = await Inventory.findOne({ _id: line.inventoryItem, company: refund.company, isActive: true }).session(session);
+            if (!item) throw { status: 409, message: `Inventory item ${line.itemName} no longer exists` };
+            item.recordMovement({ type: 'return', quantity: line.quantity, reason: `Refund ${refund.receiptId}`, reference: refund.receiptId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+            await item.save({ session });
+        }
+        refund.refundWorkflow.state = 'return_confirmed'; refund.refundWorkflow.sourceConfirmedBy = req.user._id; refund.refundWorkflow.sourceConfirmedAt = new Date(); refund.stockDeducted = true; await refund.save({ session });
+        const original = await Receipt.findOne({ _id: refund.originalReceipt, company: refund.company }).session(session);
+        if (original) { original.status = 'refunded'; original.refund = { refundedAt: new Date(), refundedBy: req.user._id, reason: refund.refundWorkflow.reason, refundAmount: refund.totalAmount, itemsRefunded: refund.items.map(item => ({ item: item.inventoryItem, quantity: item.quantity, refundAmount: item.totalPrice })) }; await original.save({ session }); }
+    }); } finally { await session.endSession(); }
+    await auditHelper.log(req, { action: 'REFUND_RETURN_CONFIRMED', entityType: 'Receipt', entityId: refund._id, entityName: refund.receiptId, severity: 'warning' });
+    return refund.toPublicJSON(getViewerRole(req.user));
+}
+
 // ============================================================
 // Approve below-price (from PriceApproval)
 // ============================================================
@@ -542,6 +594,7 @@ async function rejectPriceApproval(req, approvalId, reason) {
 }
 
 module.exports = {
-    listReceipts, createReceipt, confirmPayment,
-    disputePayment, cancelReceipt, updateReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval
+    listReceipts, createReceipt, confirmPayment, requestRefund, approveRefund, confirmRefundReturn,
+    disputePayment, cancelReceipt, updateReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval,
+    calculateConfiguredTax
 };

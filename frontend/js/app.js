@@ -1,5 +1,6 @@
 class StockGuardProApp {
     async init() {
+    if ('serviceWorker' in navigator && window.location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(err => console.warn('PWA registration unavailable:', err.message));
     // Handle special hash routes for auth
     const hash = window.location.hash;
     if (hash.startsWith('#reset-password/') || hash.startsWith('#verify-email/')) {
@@ -136,6 +137,8 @@ class StockGuardProApp {
             document.getElementById('company-login-step').classList.add('hidden');
             document.getElementById('user-login-step').classList.remove('hidden');
             document.querySelector('#selected-company-display span').textContent = res.company.name;
+            const brandTitle = document.getElementById('login-brand-title');
+            if (brandTitle) brandTitle.textContent = `${res.company.name} · StockGuardPro`;
         } else {
             ui.showToast('error', 'Login Failed', res.error);
         }
@@ -157,9 +160,35 @@ class StockGuardProApp {
             password: document.getElementById('reg-password').value,
             address: { street: document.getElementById('reg-address').value }
         };
-        const res = await auth.registerCompany(data);
+        let captchaConfig;
+        try { captchaConfig = await auth.captchaConfig(); } catch (error) { return ui.showToast('error', 'Registration unavailable', error.message); }
+        if (captchaConfig.enabled) return this.showRegistrationCaptcha(data, captchaConfig.siteKey, captchaConfig.provider);
+        await this.submitRegistration(data, '');
+    }
+
+    showRegistrationCaptcha(data, siteKey, provider = 'hcaptcha') {
+        if (!siteKey) return ui.showToast('error', 'CAPTCHA unavailable', 'The public hCaptcha site key is not configured.');
+        ui.showModal('Confirm you are human', `<p>Complete the CAPTCHA before we create the company and send the email confirmation code.</p><div id="registration-hcaptcha"></div>`, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>');
+        const api = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha;
+        const render = () => { const captcha = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha; if (!captcha || !document.getElementById('registration-hcaptcha')) return; captcha.render('registration-hcaptcha', { sitekey: siteKey, callback: token => this.submitRegistration(data, token), 'expired-callback': () => ui.showToast('warning', 'CAPTCHA expired', 'Please complete the CAPTCHA again.'), 'error-callback': () => ui.showToast('error', 'CAPTCHA error', 'Please try the CAPTCHA again.') }); };
+        if (api) return render();
+        const script = document.querySelector('script[data-captcha-sdk]');
+        if (script) { script.addEventListener('load', render, { once: true }); return; }
+        const newScript = document.createElement('script'); newScript.src = provider === 'recaptcha' ? 'https://www.google.com/recaptcha/api.js?render=explicit' : 'https://js.hcaptcha.com/1/api.js?render=explicit'; newScript.async = true; newScript.defer = true; newScript.dataset.captchaSdk = 'true'; newScript.onload = render; newScript.onerror = () => ui.showToast('error', 'CAPTCHA unavailable', `Could not load ${provider}.`); document.head.appendChild(newScript);
+    }
+
+    async submitRegistration(data, captchaToken) {
+        const res = await auth.registerCompany({ ...data, captchaToken });
         if (res.success) {
-            ui.showToast('success', 'Welcome', 'Company registered');
+            if (res.data?.verificationRequired) {
+                ui.showToast('success', 'Confirm your email', res.data.message || 'Check your inbox before signing in.');
+                const email = data.email;
+                ui.showModal('Confirm your email', `<p>Enter the 6-digit code sent to <strong>${utils.escapeHtml(email)}</strong>.</p><div class="form-group"><label for="email-verification-code">Email confirmation code</label><input id="email-verification-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><p class="text-muted text-sm">The code expires in 15 minutes.</p>`, `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-secondary" id="resend-email-code">Resend code</button><button class="btn btn-primary" id="confirm-email-code">Confirm email</button>`);
+                document.getElementById('resend-email-code')?.addEventListener('click', async event => { const button = event.currentTarget; button.disabled = true; try { const resent = await auth.resendEmailCode(email); ui.showToast('success', 'Code requested', resent.message); } catch (error) { ui.showToast('error', 'Could not resend code', error.message); } finally { setTimeout(() => { button.disabled = false; }, 30000); } });
+                document.getElementById('confirm-email-code')?.addEventListener('click', async () => { const code = document.getElementById('email-verification-code')?.value.trim(); if (!/^\d{6}$/.test(code)) return ui.showToast('warning', 'Invalid code', 'Enter the 6-digit code from your email.'); try { const verified = await auth.verifyEmailCode(email, code); if (verified.success) { ui.closeModal(); document.getElementById('register-step').classList.add('hidden'); document.getElementById('company-login-step').classList.remove('hidden'); ui.showToast('success', 'Email confirmed', 'You can now sign in.'); } } catch (error) { ui.showToast('error', 'Verification failed', error.message); } });
+                return;
+            }
+            ui.showToast('success', 'Welcome', `${data.name} · StockGuardPro account created`);
             await this.showDashboard();
         } else ui.showToast('error', 'Registration Failed', res.error);
     }
@@ -170,6 +199,7 @@ class StockGuardProApp {
     }
 
     async showDashboard() {
+        await this.loadRuntimeFeatures();
         // Refresh responsibility assignments so a user does not need to log
         // out and back in before the new branch/warehouse appears.
         try {
@@ -276,6 +306,22 @@ class StockGuardProApp {
         const initialPage = auth.user.mustAcknowledgePolicies ? 'policies' :
             (requestedPage && router.routes[requestedPage] && access.canAccess(requestedPage) ? requestedPage : 'dashboard');
         router.navigate(initialPage);
+    }
+    async loadRuntimeFeatures() {
+        try {
+            const response = await fetch(`${CONFIG.API_BASE_URL}/health`, { cache: 'no-store' });
+            const result = await response.json();
+            if (response.ok && result.features) {
+                CONFIG.FEATURES.AI = result.features.ai === true;
+                CONFIG.FEATURES.WHATSAPP = result.features.whatsapp === true;
+            }
+        } catch (err) {
+            // Fail closed: disabled modules must not appear when availability
+            // cannot be confirmed from the active backend.
+            CONFIG.FEATURES.AI = false;
+            CONFIG.FEATURES.WHATSAPP = false;
+            console.warn('Optional feature availability could not be loaded:', err.message);
+        }
     }
     async refreshCompanyBranding() {
         const name = document.getElementById('company-name-display');

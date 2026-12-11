@@ -16,5 +16,6 @@ const aiActivitySchema = new mongoose.Schema({
 aiActivitySchema.index({ company: 1, createdAt: -1 });
 aiActivitySchema.index({ company: 1, branch: 1, createdAt: -1 });
 aiActivitySchema.index({ company: 1, action: 1, createdAt: -1 });
+aiActivitySchema.index({ company: 1, action: 1, 'metadata.periodKey': 1 });
 
 module.exports = mongoose.model('AIActivity', aiActivitySchema);

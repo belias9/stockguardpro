@@ -1,5 +1,5 @@
 const branchesApi = {
-    list: () => api.get('/branches'),
+    list: (params = {}) => api.get(`/branches?${qs(params)}`),
     get: (id) => api.get(`/branches/${id}`),
     create: (data) => api.post('/branches', data),
     update: (id, data) => api.put(`/branches/${id}`, data),

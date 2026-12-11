@@ -9,7 +9,7 @@ const tutorialWorkflows = {
             { title: 'Follow stock from receipt to dispatch', page: 'inventory', action: 'Open Inventory', steps: ['Review inventory and low stock by branch and warehouse.', 'Have stock staff enter confirmed purchases or request transfers.', 'Review pending approvals before stock is received, moved or dispatched.', 'Use Receipts and Withdrawals to investigate what left stock and why.'] },
             { title: 'Review sales, customers and branch cash', page: 'receipts', action: 'Open Receipts', steps: ['Open a receipt to verify items, quantities, payment and confirmation status.', 'Open Customers to review a customer’s receipts and credit activity.', 'Use Accounting for branch expenses, customer credit and company level accounting.', 'Company loans are visible only to employers or people you explicitly authorize.'] },
             { title: 'Close and compare the day', page: 'end-of-day', action: 'Open End of Day', steps: ['Choose the branch and business date.', 'Review each report section enabled in company settings, then open the complete report for the combined view.', 'Download the sections or complete report for your records.', 'Compare sales, payments, stock movements and expenses; investigate differences before close.'] },
-            { title: 'Use reports, audit and AI carefully', page: 'ai', action: 'Open AI Assistant', steps: ['Use Reports and Audit Trail to review recorded activity and who performed it.', 'Ask the AI assistant to summarize company data or provide a forecast when the data and AI integration are available.', 'Treat AI findings as decision support and verify important totals in the underlying records.', 'Set up external email, WhatsApp, payment and backup integrations using the integration guide.'] }
+            { title: 'Use reports and audit safely', page: 'reports', action: 'Open Reports', steps: ['Use Reports and Audit Trail to review recorded activity and who performed it.', 'Verify important totals against the underlying receipts, stock movements and accounting records.', 'Export reports for management review and keep supporting evidence according to company policy.', 'Ask the employer to review access when a report is missing or contains unexpected information.'] }
         ]
     },
     co_employer: {
@@ -104,7 +104,7 @@ const tutorialWorkflows = {
 };
 
 class TutorialPage {
-    constructor() { this.roleKey = 'employee'; this.slideIndex = 0; }
+    constructor() { this.roleKey = 'employee'; this.slideIndex = 0; this.videos = {}; }
 
     availableRoles() {
         const user = auth.user || {};
@@ -123,6 +123,7 @@ class TutorialPage {
 
     async render(container) {
         this.container = container;
+        try { const result = await api.get('/platform/tutorial-videos'); this.videos = Object.fromEntries((result.videos || []).map(video => [video.role, video])); } catch (error) { this.videos = {}; console.warn('Workflow tutorial videos could not be loaded:', error.message); }
         const roles = this.availableRoles();
         if (!roles.includes(this.roleKey)) this.roleKey = roles[0] || 'employee';
         this.slideIndex = 0;
@@ -137,6 +138,9 @@ class TutorialPage {
         const stepList = slide.steps.map((step, index) => `<li><span class="tutorial-step-number">${index + 1}</span><span>${utils.escapeHtml(step)}</span></li>`).join('');
         const options = this.roles.map(key => `<option value="${key}" ${key === this.roleKey ? 'selected' : ''}>${utils.escapeHtml(tutorialWorkflows[key].label)}</option>`).join('');
         const progress = ((this.slideIndex + 1) / workflow.slides.length) * 100;
+        const video = this.videos[this.roleKey] || (this.roleKey === 'co_employer' ? this.videos.employer : null);
+        const videoSrc = video?.videoUrl || video?.videoData;
+        const videoType = video?.videoMimeType || (video?.videoData?.match(/^data:(video\/[^;]+)/i)?.[1]) || 'video/mp4';
         this.container.innerHTML = `
             <section class="tutorial-wrap">
                 <div class="card tutorial-heading">
@@ -154,6 +158,7 @@ class TutorialPage {
                         <button class="btn btn-secondary" id="tutorial-next" ${this.slideIndex === workflow.slides.length - 1 ? 'disabled' : ''}>${this.slideIndex === workflow.slides.length - 1 ? 'Finished' : 'Next'} <i class="fas fa-arrow-right"></i></button>
                     </div>
                 </article>
+                ${videoSrc ? `<article class="card mt-3"><h3><i class="fas fa-video"></i> ${utils.escapeHtml(video.title || `${workflow.label} tutorial`)}</h3><video controls preload="metadata" style="width:100%;max-height:460px;border-radius:10px;background:#111"><source src="${videoSrc}" type="${utils.escapeHtml(videoType)}">Your browser cannot play this video.</video></article>` : ''}
                 <div class="tutorial-footer"><i class="fas fa-shield-alt"></i> Your available pages depend on employer permissions. If a page is missing, ask your employer or manager to review your access.</div>
             </section>`;
         this.container.querySelector('#tutorial-role')?.addEventListener('change', event => { this.roleKey = event.target.value; this.slideIndex = 0; this.draw(); });

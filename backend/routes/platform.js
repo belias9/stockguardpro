@@ -24,9 +24,12 @@ const path = require('path');
 const platformService = require('../services/platformService');
 const { syncPlanFeaturesToCompanies } = require('../services/subscriptionFeatureService');
 const { protectPlatform, platformPermission, PLATFORM_ROLE_PERMISSIONS } = require('../middleware/platformAuth');
+const localServerActivationService = require('../services/localServerActivationService');
+const LocalServerActivation = require('../models/LocalServerActivation');
 const { authLimiter } = require('../middleware/ratelimiter');
 const { AI_SERVICE_CATALOG, AI_SERVICE_KEYS } = require('../services/ai/planServiceCatalog');
 const { clearPlatformNameCache } = require('../services/platformBrandingService');
+const TutorialVideo = require('../models/TutorialVideo');
 
 const PLATFORM_ROLES = ['super_admin', 'operations_admin', 'billing_manager', 'support_agent', 'technical_admin', 'auditor'];
 const pageArgs = query => ({ page: Math.max(1, Number.parseInt(query.page, 10) || 1), limit: Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 25)) });
@@ -85,7 +88,50 @@ router.get('/public-settings', async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
+router.get('/tutorial-videos', async (req, res, next) => {
+    try { const videos = await TutorialVideo.find({}).select('role title videoUrl videoData videoMimeType updatedAt').lean(); res.json({ success: true, videos }); }
+    catch (err) { next(err); }
+});
+
 router.use(protectPlatform);
+
+router.get('/tutorial-videos/manage', platformPermission('settings.read', 'settings.manage'), async (req, res, next) => {
+    try { res.json({ success: true, videos: await TutorialVideo.find({}).sort({ role: 1 }).lean() }); } catch (err) { next(err); }
+});
+
+router.put('/tutorial-videos/:role', platformPermission('settings.manage'), async (req, res, next) => {
+    try {
+        const roles = ['employer', 'manager', 'cashier', 'sales', 'shop_buyer', 'stock', 'main_stock', 'accounting', 'employee'];
+        if (!roles.includes(req.params.role)) return res.status(400).json({ success: false, error: 'Invalid tutorial role' });
+        const title = String(req.body.title || 'Workflow tutorial').trim().slice(0, 160);
+        const videoUrl = String(req.body.videoUrl || '').trim();
+        const videoData = String(req.body.videoData || '');
+        const videoMimeType = String(req.body.videoMimeType || '').trim().toLowerCase();
+        if (videoUrl && !/^https:\/\//i.test(videoUrl)) return res.status(400).json({ success: false, error: 'Video URL must use HTTPS' });
+        if (videoData && !/^data:video\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$/i.test(videoData)) return res.status(400).json({ success: false, error: 'Video upload must be MP4, WebM or OGG data' });
+        if (videoData && !['video/mp4', 'video/webm', 'video/ogg'].includes(videoMimeType)) return res.status(400).json({ success: false, error: 'A supported video MIME type is required' });
+        const video = await TutorialVideo.findOneAndUpdate({ role: req.params.role }, { title, videoUrl, videoData, videoMimeType, updatedBy: req.platformAdmin._id }, { upsert: true, new: true, runValidators: true });
+        res.json({ success: true, video });
+    } catch (err) { next(err); }
+});
+
+router.delete('/tutorial-videos/:role', platformPermission('settings.manage'), async (req, res, next) => {
+    try { await TutorialVideo.deleteOne({ role: req.params.role }); res.json({ success: true }); } catch (err) { next(err); }
+});
+router.get('/local-server-activations', platformPermission('company.status'), async (req, res, next) => {
+    try { const filter = req.query.status ? { status: String(req.query.status) } : {}; const requests = await LocalServerActivation.find(filter).populate('company', 'name email').populate('requestedBy', 'firstName lastName email').populate('requestedBranches', 'name code').populate('allowedBranches', 'name code').sort({ createdAt: -1 }).limit(200).lean(); res.json({ success: true, requests }); } catch (e) { next(e); }
+});
+router.post('/local-server-activations/:id/approve', platformPermission('company.status'), async (req, res, next) => {
+    try {
+        if (req.platformAdmin.role !== 'super_admin') return res.status(403).json({ success: false, error: 'Only the Super Admin can issue local-server activation tokens' });
+        const result = await localServerActivationService.issueActivation({ activationId: req.params.id, platformAdmin: req.platformAdmin._id, serverId: req.body.serverId, branchIds: req.body.branchIds, expiresInDays: req.body.expiresInDays });
+        await audit(req, { action: 'LOCAL_SERVER_ACTIVATION_ISSUED', targetType: 'local_server', targetId: String(result.activation._id), company: result.activation.company, metadata: { serverId: result.activation.serverId, allowedBranches: result.activation.allowedBranches, expiresAt: result.activation.expiresAt } });
+        res.json({ success: true, activation: { id: result.activation._id, company: result.activation.company, serverId: result.activation.serverId, allowedBranches: result.activation.allowedBranches, expiresAt: result.activation.expiresAt }, token: result.token });
+    } catch (e) { if (e.status) return res.status(e.status).json({ success: false, error: e.message }); next(e); }
+});
+router.post('/local-server-activations/:id/revoke', platformPermission('company.status'), async (req, res, next) => {
+    try { if (req.platformAdmin.role !== 'super_admin') return res.status(403).json({ success: false, error: 'Only the Super Admin can revoke local-server activation tokens' }); const activation = await LocalServerActivation.findOneAndUpdate({ _id: req.params.id, status: 'active' }, { $set: { status: 'revoked', revokedAt: new Date(), revokedBy: req.platformAdmin._id, revocationReason: String(req.body.reason || '').trim().slice(0, 500) } }, { new: true }); if (!activation) return res.status(404).json({ success: false, error: 'Active local-server activation not found' }); await audit(req, { action: 'LOCAL_SERVER_ACTIVATION_REVOKED', targetType: 'local_server', targetId: String(activation._id), company: activation.company, reason: activation.revocationReason }); res.json({ success: true, activation }); } catch (e) { next(e); }
+});
 router.get('/me', (req, res) => res.json({ success: true, admin: publicAdmin(req.platformAdmin), permissions: PLATFORM_ROLE_PERMISSIONS[req.platformAdmin.role] || [] }));
 router.get('/permissions', platformPermission('roles.read', 'accounts.manage'), (req, res) => res.json({ success: true, roles: PLATFORM_ROLES.map(role => ({ role, permissions: PLATFORM_ROLE_PERMISSIONS[role] || [] })) }));
 router.post('/auth/change-password', async (req, res, next) => {

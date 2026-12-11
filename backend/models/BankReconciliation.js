@@ -4,7 +4,8 @@ const statementLineSchema = new mongoose.Schema({
     description: { type: String, trim: true, maxlength: 300, default: '' },
     reference: { type: String, trim: true, maxlength: 120, default: '' },
     amount: { type: Number, required: true },
-    matchedJournalEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry', default: null }
+    matchedJournalEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry', default: null },
+    matchMethod: { type: String, enum: ['automatic', 'manual'], default: 'automatic' }
 }, { _id: true });
 
 const schema = new mongoose.Schema({
@@ -16,6 +17,9 @@ const schema = new mongoose.Schema({
     closingBalance: { type: Number, required: true },
     journalEntries: [{ type: mongoose.Schema.Types.ObjectId, ref: 'JournalEntry' }],
     statementLines: { type: [statementLineSchema], default: [] },
+    statementMovement: { type: Number, default: 0 },
+    statementDifference: { type: Number, default: 0 },
+    unmatchedStatementLines: { type: Number, default: 0, min: 0 },
     matchedMovement: { type: Number, default: 0 },
     difference: { type: Number, default: 0 },
     status: { type: String, enum: ['draft', 'reconciled'], default: 'draft', index: true },

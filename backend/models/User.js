@@ -45,6 +45,9 @@ const userSchema = new mongoose.Schema({
         // null only for employers (company-wide)
         // required for employees (validated in pre-validate)
     },
+    // Additional branches a manager may supervise. `branch` remains the
+    // employee's primary/home branch for backwards compatibility.
+    managedBranches: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Branch' }],
     // Warehouses this employee is responsible for (managers/stock personnel).
     assignedWarehouses: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse' }],
 
@@ -238,6 +241,8 @@ const userSchema = new mongoose.Schema({
     },
     verificationToken: { type: String, select: false },
     verificationTokenExpires: { type: Date, select: false },
+    verificationCode: { type: String, select: false },
+    verificationCodeExpires: { type: Date, select: false },
     
     resetToken: { type: String, select: false },
     resetTokenExpires: { type: Date, select: false },
@@ -488,6 +493,7 @@ userSchema.methods.toPublicJSON = function () {
         employerPermissions: this.employerPermissions,
         employeeId: this.employeeId,
         branch: this.branch,
+        managedBranches: this.managedBranches || [],
         assignedWarehouses: this.assignedWarehouses || [],
         company: this.company,
         isActive: this.isActive,

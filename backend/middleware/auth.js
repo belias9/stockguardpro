@@ -64,7 +64,21 @@ const protect = async (req, res, next) => {
                 if (!selected) return res.status(403).json({ success: false, error: 'Branch not authorized' });
                 req.branch = selected._id;
             } else req.branch = null;
-        } else req.branch = user.branch || null;
+        } else {
+            const requestedBranch = req.headers['x-branch-id'];
+            const managerBranches = [user.branch, ...(user.managedBranches || [])].filter(Boolean).map(String);
+            if (requestedBranch && requestedBranch !== 'all' && user.activeRoles?.includes('manager')) {
+                if (!managerBranches.includes(String(requestedBranch))) return res.status(403).json({ success: false, error: 'Branch not authorized for this manager' });
+                req.branch = requestedBranch;
+            } else req.branch = user.branch || null;
+        }
+
+        if (process.env.APP_MODE === 'local') {
+            const localCompany = String(process.env.LOCAL_COMPANY_ID || '');
+            const allowedBranches = String(process.env.LOCAL_ALLOWED_BRANCH_IDS || '').split(',').map(value => value.trim()).filter(Boolean);
+            if (!localCompany || String(user.company) !== localCompany) return res.status(403).json({ success: false, error: 'This local server is not authorized for the company' });
+            if (req.branch && allowedBranches.length && !allowedBranches.includes(String(req.branch))) return res.status(403).json({ success: false, error: 'This branch is not authorized on the local server' });
+        }
 
         // Enforce platform subscription access centrally for mutating company
         // operations. Subscription/payment/support/auth endpoints remain usable
@@ -214,6 +228,10 @@ const authorizeBranch = async (req, res, next) => {
         if (req.user.role === 'employer') {
             const requestedBranch = req.headers['x-branch-id'];
             if (requestedBranch && requestedBranch !== 'all') {
+                if (process.env.APP_MODE === 'local') {
+                    const allowedBranches = String(process.env.LOCAL_ALLOWED_BRANCH_IDS || '').split(',').map(value => value.trim()).filter(Boolean);
+                    if (allowedBranches.length && !allowedBranches.includes(String(requestedBranch))) return res.status(403).json({ success: false, error: 'This branch is not authorized on the local server' });
+                }
                 // Verify branch belongs to company
                 const Branch = require('../models/Branch');
                 const branch = await Branch.findOne({
@@ -233,14 +251,20 @@ const authorizeBranch = async (req, res, next) => {
             return next();
         }
 
-        // Employee: locked to own branch
+        // Employee: locked to own branch, unless a manager selects one of the
+        // additional branches assigned to them.
         if (!req.user.branch) {
             return res.status(403).json({
                 success: false,
                 error: 'User not assigned to any branch'
             });
         }
-        req.branch = req.user.branch;
+        if (req.user.activeRoles?.includes('manager')) {
+            const requestedBranch = req.headers['x-branch-id'];
+            const allowed = [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean).map(String);
+            if (requestedBranch && requestedBranch !== 'all' && !allowed.includes(String(requestedBranch))) return res.status(403).json({ success: false, error: 'Branch not authorized for this manager' });
+            req.branch = requestedBranch && requestedBranch !== 'all' ? requestedBranch : req.user.branch;
+        } else req.branch = req.user.branch;
         next();
     } catch (err) {
         logger.error('[Auth] authorizeBranch failed:', err.message);

@@ -14,7 +14,7 @@ async function listBranches(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
-    if (req.user.role !== 'employer') query._id = req.user.branch;
+    if (req.user.role !== 'employer') query._id = { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) };
     if (isActive !== undefined) query.isActive = isActive === 'true';
 
     const branches = await Branch.find(query)
@@ -34,7 +34,7 @@ async function listBranches(req) {
 }
 
 async function getBranch(req, id) {
-    const branch = await Branch.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { _id: req.user.branch } : {}) })
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { _id: { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) } } : {}) })
         .populate('manager', 'firstName lastName email');
 
     if (!branch) throw { status: 404, message: 'Branch not found' };
@@ -177,7 +177,13 @@ async function assignManager(req, id, managerId) {
     const manager = await User.findOne({ _id: managerId, company: req.user.company, role: 'employee', isActive: true, activeRoles: 'manager' });
     if (!manager) throw { status: 400, message: 'Choose an active employee with the Manager function' };
     branch.manager = manager._id;
-    manager.branch = branch._id;
+    // Keep the original home branch. A manager can supervise up to two
+    // branches without silently moving their employee identity.
+    const managed = new Set((manager.managedBranches || []).map(value => String(value)));
+    if (!managed.has(String(branch._id)) && String(manager.branch) !== String(branch._id) && managed.size >= 1) {
+        throw { status: 400, message: 'A manager can manage at most two branches' };
+    }
+    if (String(manager.branch) !== String(branch._id)) manager.managedBranches = [...new Set([...(manager.managedBranches || []), branch._id])];
     await Promise.all([branch.save(), manager.save()]);
     await auditHelper.log(req, { action: 'BRANCH_MANAGER_ASSIGN', entityType: 'Branch', entityId: branch._id, entityName: branch.name, changes: { managerId: manager._id } });
     return branch.populate('manager', 'firstName lastName email employeeId activeRoles');

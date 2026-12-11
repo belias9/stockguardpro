@@ -18,5 +18,6 @@ const accountingEntrySchema = new mongoose.Schema({
 }, { timestamps: true });
 
 accountingEntrySchema.index({ company: 1, branch: 1, date: -1 });
+accountingEntrySchema.index({ company: 1, status: 1, date: -1 });
 accountingEntrySchema.plugin(require('../plugins/offlineSync'));
 module.exports = mongoose.model('AccountingEntry', accountingEntrySchema);

@@ -15,6 +15,15 @@ function validImageReference(value) {
         (/^https:\/\//i.test(value) || /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(value)));
 }
 
+function buildDeliveryAssessment({ expectedDeliveryDate, deliveredAt = new Date(), quality = 'unknown', notes = '' } = {}) {
+    if (!['unknown', 'acceptable', 'issues'].includes(quality)) throw Object.assign(new Error('Delivery quality must be unknown, acceptable, or issues'), { status: 400 });
+    const expected = expectedDeliveryDate ? new Date(expectedDeliveryDate) : null;
+    const delivered = new Date(deliveredAt);
+    if ((expectedDeliveryDate && !Number.isFinite(expected.getTime())) || !Number.isFinite(delivered.getTime())) throw Object.assign(new Error('Delivery dates are invalid'), { status: 400 });
+    if (String(notes).length > 1000) throw Object.assign(new Error('Delivery quality notes cannot exceed 1,000 characters'), { status: 400 });
+    return { deliveredAt: delivered, deliveryStatus: expected && delivered > expected ? 'late' : 'delivered', deliveryQuality: quality, deliveryQualityNotes: String(notes || '').trim() };
+}
+
 function resolvePurchaseBranch(user, warehouse) {
     const destinationBranch = warehouse?.branch;
     if (!destinationBranch) throw Object.assign(new Error('The selected warehouse is not assigned to a branch'), { status: 400 });
@@ -95,7 +104,7 @@ async function getPreRecord(req, id) {
 async function createPreRecord(req, data) {
     const {
         items, warehouseId, receiptImageUrl, supplier,
-        purchaseDate, notes
+        purchaseDate, expectedDeliveryDate, notes
     } = data;
 
     if (!items || !Array.isArray(items) || items.length === 0) {
@@ -112,6 +121,9 @@ async function createPreRecord(req, data) {
     if (!warehouseId) {
         throw { status: 400, message: 'Warehouse required' };
     }
+
+    const expectedDate = expectedDeliveryDate ? new Date(expectedDeliveryDate) : null;
+    if (expectedDeliveryDate && !Number.isFinite(expectedDate.getTime())) throw { status: 400, message: 'Expected delivery date is invalid' };
 
     // Validate warehouse
     const wh = await Warehouse.findOne({
@@ -168,6 +180,8 @@ async function createPreRecord(req, data) {
         receiptImageUrl,
         supplier: supplier || {},
         purchaseDate: purchaseDate ? new Date(purchaseDate) : new Date(),
+        expectedDeliveryDate: expectedDate,
+        deliveryStatus: expectedDate ? 'scheduled' : 'not_scheduled',
         notes: notes || '',
         status: 'pending'
     });
@@ -242,6 +256,12 @@ async function updatePreRecord(req, id, data) {
     if (data.supplier) pr.supplier = data.supplier;
     if (data.notes !== undefined) pr.notes = data.notes;
     if (data.purchaseDate) pr.purchaseDate = new Date(data.purchaseDate);
+    if (data.expectedDeliveryDate !== undefined) {
+        const expectedDate = data.expectedDeliveryDate ? new Date(data.expectedDeliveryDate) : null;
+        if (data.expectedDeliveryDate && !Number.isFinite(expectedDate.getTime())) throw { status: 400, message: 'Expected delivery date is invalid' };
+        pr.expectedDeliveryDate = expectedDate;
+        pr.deliveryStatus = expectedDate ? 'scheduled' : 'not_scheduled';
+    }
 
     // Recalculate totals (pre-validate hook does this)
     await pr.save();
@@ -259,7 +279,7 @@ async function updatePreRecord(req, id, data) {
 // ============================================================
 // Confirm (Stock only) — adds to inventory
 // ============================================================
-async function confirmPreRecord(req, id, { notes = '', itemImages = [] } = {}) {
+async function confirmPreRecord(req, id, { notes = '', itemImages = [], deliveryQuality = 'unknown', deliveryQualityNotes = '' } = {}) {
     const pr = await PreRecord.findOne({ _id: id, company: req.user.company });
     if (!pr) throw { status: 404, message: 'Pre-record not found' };
 
@@ -267,6 +287,8 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [] } = {}) {
         throw { status: 400, message: `Cannot confirm: status is '${pr.status}'` };
     }
     if (!Array.isArray(itemImages)) throw { status: 400, message: 'Item images must be a list' };
+    if (!['unknown', 'acceptable', 'issues'].includes(deliveryQuality)) throw { status: 400, message: 'Delivery quality must be unknown, acceptable, or issues' };
+    if (String(deliveryQualityNotes).length > 1000) throw { status: 400, message: 'Delivery quality notes cannot exceed 1,000 characters' };
     if (itemImages.length > 8) throw { status: 400, message: 'At most eight item photos can be submitted per confirmation' };
     const imageByIndex = new Map();
     for (const image of itemImages) {
@@ -345,6 +367,8 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [] } = {}) {
     }
 
     pr.confirm(req.user, notes || '');
+    Object.assign(pr, buildDeliveryAssessment({ expectedDeliveryDate: pr.expectedDeliveryDate, deliveredAt: pr.confirmation.confirmedAt || new Date(), quality: deliveryQuality, notes: deliveryQualityNotes }));
+    pr.deliveryReviewedBy = req.user._id;
     await pr.save();
     } catch (error) {
         await PreRecord.findOneAndUpdate({ _id: pr._id, company: req.user.company, status: 'confirming' }, { $set: { status: 'pending' } }, { new: true });
@@ -417,4 +441,4 @@ async function releaseStaleConfirmations(maxAgeMs = 60 * 60 * 1000) {
     return stale.length;
 }
 
-module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, cancelPreRecord, releaseStaleConfirmations, resolvePurchaseBranch };
+module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, cancelPreRecord, releaseStaleConfirmations, resolvePurchaseBranch, buildDeliveryAssessment };

@@ -1,0 +1,60 @@
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
+const LocalServerActivation = require('../models/LocalServerActivation');
+const Branch = require('../models/Branch');
+const Company = require('../models/company');
+const Subscription = require('../models/Subscription');
+
+const eligibleSubscription = ['trial', 'active', 'grace_period'];
+
+function rawToken() { return `sgp_local_${crypto.randomBytes(32).toString('base64url')}`; }
+
+async function requestActivation({ company, requestedBy, serverName, serverId, branchIds }) {
+    if (!mongoose.isValidObjectId(company)) throw Object.assign(new Error('Invalid company'), { status: 400 });
+    const branches = [...new Set((branchIds || []).map(String))];
+    if (!branches.length) throw Object.assign(new Error('Select at least one branch for the local server'), { status: 400 });
+    const valid = await Branch.find({ _id: { $in: branches }, company, isActive: true }).select('_id').lean();
+    if (valid.length !== branches.length) throw Object.assign(new Error('One or more requested branches are invalid'), { status: 400 });
+    const existing = await LocalServerActivation.findOne({ company, serverId: String(serverId || '').trim(), status: 'pending' });
+    if (existing) return existing;
+    return LocalServerActivation.create({ company, requestedBy, serverName: String(serverName).trim(), serverId: String(serverId || '').trim(), requestedBranches: valid.map(row => row._id) });
+}
+
+async function issueActivation({ activationId, platformAdmin, serverId, branchIds, expiresInDays = 365 }) {
+    const activation = await LocalServerActivation.findById(activationId);
+    if (!activation) throw Object.assign(new Error('Local-server activation request not found'), { status: 404 });
+    const company = await Company.findById(activation.company).select('isActive name');
+    if (!company || !company.isActive) throw Object.assign(new Error('Company is inactive'), { status: 409 });
+    const subscription = await Subscription.findOne({ company: activation.company }).select('status expiresAt trialEndsAt').lean();
+    if (!subscription || !eligibleSubscription.includes(subscription.status) || (subscription.expiresAt && subscription.expiresAt < new Date()) || (subscription.trialEndsAt && subscription.trialEndsAt < new Date())) {
+        throw Object.assign(new Error('Company does not have an eligible subscription'), { status: 409 });
+    }
+    const requested = [...new Set((branchIds?.length ? branchIds : activation.requestedBranches).map(String))];
+    const valid = await Branch.find({ _id: { $in: requested }, company: activation.company, isActive: true }).select('_id').lean();
+    if (!valid.length || valid.length !== requested.length) throw Object.assign(new Error('Allowed branch list is invalid'), { status: 400 });
+    const token = rawToken();
+    activation.serverId = String(serverId || activation.serverId || '').trim();
+    if (!activation.serverId) throw Object.assign(new Error('A registered server ID is required'), { status: 400 });
+    activation.allowedBranches = valid.map(row => row._id);
+    activation.tokenHash = await bcrypt.hash(token, 12);
+    activation.tokenPrefix = token.slice(0, 18);
+    activation.status = 'active'; activation.issuedBy = platformAdmin; activation.issuedAt = new Date();
+    activation.expiresAt = new Date(Date.now() + Math.min(1095, Math.max(1, Number(expiresInDays) || 365)) * 86400000);
+    await activation.save();
+    return { activation, token };
+}
+
+async function validateLocalServer() {
+    const serverId = String(process.env.LOCAL_SERVER_ID || '').trim();
+    const companyId = String(process.env.LOCAL_COMPANY_ID || '').trim();
+    const token = String(process.env.LOCAL_ACTIVATION_TOKEN || '').trim();
+    if (!serverId || !companyId || !token) throw new Error('LOCAL_SERVER_ID, LOCAL_COMPANY_ID and LOCAL_ACTIVATION_TOKEN are required for local mode');
+    const activation = await LocalServerActivation.findOne({ company: companyId, serverId, status: 'active' }).select('+tokenHash');
+    if (!activation || !activation.expiresAt || activation.expiresAt <= new Date() || !(await bcrypt.compare(token, activation.tokenHash))) throw new Error('Local-server activation is invalid, expired, revoked or bound to another company/server');
+    activation.lastValidatedAt = new Date(); await activation.save();
+    process.env.LOCAL_ALLOWED_BRANCH_IDS = activation.allowedBranches.map(String).join(',');
+    return activation;
+}
+
+module.exports = { requestActivation, issueActivation, validateLocalServer };

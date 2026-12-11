@@ -9,5 +9,8 @@
     confirmPayment: (id, data) => api.put(`/receipts/${id}/confirm-payment`, data),
     disputePayment: (id, data) => api.put(`/receipts/${id}/dispute-payment`, data),
     cancel: (id, data) => api.put(`/receipts/${id}/cancel`, data),
+    requestRefund: (id, data) => api.post(`/receipts/${id}/refund-request`, data),
+    approveRefund: id => api.put(`/receipts/${id}/refund-approve`, {}),
+    confirmRefundReturn: id => api.put(`/receipts/${id}/refund-confirm-return`, {}),
     sendWhatsApp: (id) => api.post(`/receipts/${id}/send-whatsapp`, {})
 };

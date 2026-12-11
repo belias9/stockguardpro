@@ -5,6 +5,7 @@
  */
 const OpenAI = require('openai');
 const logger = require('../utils/logger');
+const { isEnabled } = require('../config/featureAvailability');
 
 let openai = null;
 let model = 'gpt-4o';
@@ -13,7 +14,7 @@ let model = 'gpt-4o';
 // Lazy init (doesn't crash if no key)
 // ============================================================
 function getClient() {
-    if (!process.env.OPENAI_API_KEY) return null;
+    if (!isEnabled('ai') || !process.env.OPENAI_API_KEY) return null;
     if (!openai) {
         openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
         model = process.env.OPENAI_MODEL || 'gpt-4o';

@@ -49,7 +49,12 @@ async function listInventory(req) {
 
     // Branch isolation. A central warehouse stays owned by its primary branch,
     // while explicitly served branches may browse its stock for requests.
-    const scopedBranch = req.user.role !== 'employer' ? (companySaleBrowse ? null : req.user.branch) : req.branch;
+    let scopedBranch = req.user.role !== 'employer' ? (companySaleBrowse ? null : req.user.branch) : req.branch;
+    if (companySaleBrowse && req.query.branchId) {
+        const requested = await Branch.findOne({ _id: req.query.branchId, company: req.user.company, isActive: true }).select('_id').lean();
+        if (!requested) throw { status: 400, message: 'Selected sale branch is not active in this company' };
+        scopedBranch = requested._id;
+    }
     if (scopedBranch) {
         const centralWarehouses = await Warehouse.find({ company: req.user.company, isActive: true, isCentral: true, servedBranches: scopedBranch }).select('_id').lean();
         const centralIds = centralWarehouses.map(warehouse => warehouse._id);

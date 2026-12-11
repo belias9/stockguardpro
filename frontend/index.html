@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#1e3a8a">
+    <link rel="manifest" href="manifest.webmanifest">
     <title>StockGuardPro</title>
     <link rel="stylesheet" href="styles/main.css">
     <!-- Font Awesome with CDN fallback -->
@@ -40,8 +42,8 @@
 
 <!-- Navigation -->
 <script src="js/navigation/accessMap.js"></script>
-<script src="js/navigation/menuConfig.js"></script>
-<script src="js/navigation/index.js"></script>
+<script src="js/navigation/menuConfig.js?v=20261211-core"></script>
+<script src="js/navigation/index.js?v=20261211-core"></script>
 
 <!-- API - Shared -->
 <script src="js/api/shared/authApi.js"></script>
@@ -65,6 +67,7 @@
 <script src="js/api/employer/receiptsApi.js"></script>
 <script src="js/api/employer/auditApi.js"></script>
 <script src="js/api/employer/inventoryModeApi.js"></script>
+<script src="js/core/inventoryModeGuard.js"></script>
 <script src="js/api/employer/settingsApi.js"></script>
 
 <!-- API - Employee -->
@@ -73,7 +76,7 @@
 
 <!-- Pages - Shared -->
 <script src="js/pages/shared/dashboardPage.js"></script>
-<script src="js/pages/shared/tutorialPage.js"></script>
+<script src="js/pages/shared/tutorialPage.js?v=20261211-tutorial-video2"></script>
 <script src="js/pages/shared/aiPage.js?v=20261130-gmplan1"></script>
 <script src="js/pages/shared/attendancePage.js"></script>
 <script src="js/pages/shared/policiesPage.js"></script>

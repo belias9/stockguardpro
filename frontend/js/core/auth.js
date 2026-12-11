@@ -87,6 +87,7 @@ class AuthManager {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Registration failed');
 
+            if (data.verificationRequired) return { success: true, data };
             this.token = data.accessToken;
             this.refreshToken = true;
             this.user = data.user;
@@ -101,6 +102,27 @@ class AuthManager {
         } catch (err) {
             return { success: false, error: err.message };
         }
+    }
+
+    async captchaConfig() {
+        const res = await fetch(`${CONFIG.API_BASE_URL}/auth/captcha-config`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not load CAPTCHA configuration');
+        return data;
+    }
+
+    async verifyEmailCode(email, code) {
+        const res = await fetch(`${CONFIG.API_BASE_URL}/auth/verify-email-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, code }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Email verification failed');
+        return data;
+    }
+
+    async resendEmailCode(email) {
+        const res = await fetch(`${CONFIG.API_BASE_URL}/auth/resend-email-code`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not resend email code');
+        return data;
     }
 
     async refreshAccessToken() {

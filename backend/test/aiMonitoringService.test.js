@@ -2,24 +2,28 @@ jest.mock('../models/company', () => ({ findOne: jest.fn() }));
 jest.mock('../models/User', () => ({ findOne: jest.fn(), find: jest.fn() }));
 jest.mock('../models/AIConfig', () => ({ find: jest.fn() }));
 jest.mock('../models/AIInsight', () => ({ findOneAndUpdate: jest.fn(), updateMany: jest.fn() }));
-jest.mock('../models/AIActivity', () => ({ create: jest.fn() }));
+jest.mock('../models/AIActivity', () => ({ create: jest.fn(), exists: jest.fn() }));
+jest.mock('../models/AIReportDelivery', () => ({ bulkWrite: jest.fn() }));
 jest.mock('../models/Notification', () => ({ exists: jest.fn() }));
 jest.mock('../models/Subscription', () => ({ findOne: jest.fn() }));
 jest.mock('../models/Branch', () => ({ find: jest.fn() }));
 jest.mock('../services/notificationService', () => ({ notifyUsers: jest.fn() }));
 jest.mock('../services/businessIntelligenceService', () => ({ getSnapshot: jest.fn(), getFindings: jest.fn() }));
+jest.mock('../services/ai/generalManagerCore', () => ({ getAssessment: jest.fn() }));
 
 const Company = require('../models/company');
 const User = require('../models/User');
 const AIConfig = require('../models/AIConfig');
 const AIInsight = require('../models/AIInsight');
 const AIActivity = require('../models/AIActivity');
+const AIReportDelivery = require('../models/AIReportDelivery');
 const Notification = require('../models/Notification');
 const Subscription = require('../models/Subscription');
 const Branch = require('../models/Branch');
 const { notifyUsers } = require('../services/notificationService');
 const businessIntelligence = require('../services/businessIntelligenceService');
-const { runScheduledMonitoring } = require('../services/aiMonitoringService');
+const generalManagerCore = require('../services/ai/generalManagerCore');
+const { runScheduledMonitoring, runScheduledReports } = require('../services/aiMonitoringService');
 
 describe('scheduled AI monitoring entitlement', () => {
     beforeEach(() => {
@@ -40,6 +44,42 @@ describe('scheduled AI monitoring entitlement', () => {
         await expect(runScheduledMonitoring()).resolves.toEqual({ checked: 0, alerts: 0, escalated: 0 });
         expect(businessIntelligence.getSnapshot).not.toHaveBeenCalled();
         expect(User.findOne).not.toHaveBeenCalled();
+    });
+
+    test('scheduled report history stores the generated facts, figures and review actions', async () => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-12-07T06:00:00.000Z'));
+        AIConfig.find.mockReturnValue({ lean: jest.fn().mockResolvedValue([{
+            company: 'company-1', enabled: true, automation: true,
+            reportSchedules: { daily: true, weekly: true }, weeklyReportDayUtc: 1, reportDelivery: { inApp: true, email: false, whatsapp: false }
+        }]) });
+        AIActivity.exists.mockResolvedValue(false);
+        AIActivity.create.mockResolvedValue({ _id: 'activity-1' });
+        generalManagerCore.getAssessment.mockResolvedValue({
+            period: { start: new Date('2026-12-06T00:00:00.000Z'), end: new Date('2026-12-07T06:00:00.000Z') },
+            classifications: {
+                verifiedFacts: { lowStockItems: 2, outOfStockItems: 1 },
+                calculatedStatistics: { revenue: 1200, grossProfit: 300, approvedOperatingExpenses: 100 },
+                predictions: { confidence: 'low' },
+                recommendations: [{ action: 'Review low stock.' }],
+                unverifiedAnomalies: [{ title: 'Low stock', summary: 'Check reorder needs.' }]
+            }
+        });
+        try {
+            await expect(runScheduledReports()).resolves.toEqual({ generated: 2 });
+            const activities = AIActivity.create.mock.calls.map(call => call[0]);
+            const activity = activities.find(row => row.metadata.frequency === 'weekly');
+            expect(activities.map(row => row.metadata.frequency).sort()).toEqual(['daily', 'weekly']);
+            expect(activity.metadata.periodKey).toBe('2026-W50');
+            expect(activity.resultSummary).toContain('Confirmed revenue: 1200');
+            expect(activity.metadata.report).toMatchObject({
+                verifiedFacts: { lowStockItems: 2, outOfStockItems: 1 },
+                calculatedStatistics: { revenue: 1200, grossProfit: 300 },
+                recommendations: [{ action: 'Review low stock.' }]
+            });
+            expect(AIReportDelivery.bulkWrite).toHaveBeenCalledWith(expect.arrayContaining([
+                expect.objectContaining({ updateOne: expect.objectContaining({ filter: expect.objectContaining({ channel: 'in_app', periodKey: expect.any(String) }) }) })
+            ]));
+        } finally { jest.useRealTimers(); }
     });
 
     test('runs only for an active subscription carrying the Master AI feature', async () => {
