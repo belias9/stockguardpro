@@ -1,5 +1,5 @@
 const CACHE_NAME = 'stockguardpro-core-shell-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/styles/main.css', '/js/core/config.js', '/js/app.js'];
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/styles/main.css', '/js/core/runtime-config.js', '/js/core/config.js', '/js/app.js'];
 
 self.addEventListener('install', event => {
     event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL.filter(Boolean))).then(() => self.skipWaiting()));
