@@ -338,6 +338,7 @@ userSchema.pre('validate', function (next) {
 // ============================================================
 userSchema.pre('save', async function (next) {
     if (!this.isModified('password')) return next();
+    if (/^\$2[aby]\$\d{2}\$/.test(String(this.password))) return next();
 
     try {
         const salt = await bcrypt.genSalt(12);

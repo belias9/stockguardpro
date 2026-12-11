@@ -237,6 +237,8 @@ router.post('/verify-email-code', [
 
 router.post('/resend-email-code', authLimiter, [body('email').isEmail().normalizeEmail()], validate, async (req, res, next) => {
     try {
+        const pending = await require('../../models/PendingRegistration').findOne({ email: req.body.email }).select('_id');
+        if (pending) return res.json(await authService.resendPendingRegistrationCode(req, req.body.email));
         const user = await require('../../models/User').findOne({ email: req.body.email }).select('_id emailVerified');
         if (user && !user.emailVerified) await authService.sendVerificationCode(req, user._id);
         res.json({ success: true, message: 'If the email is registered and unverified, a new code has been sent.' });

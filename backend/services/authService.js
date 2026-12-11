@@ -8,6 +8,8 @@ const auditHelper = require('../utils/auditHelper');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const Subscription = require('../models/Subscription');
 const RefreshToken = require('../models/RefreshToken');
+const PendingRegistration = require('../models/PendingRegistration');
+const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 
 async function generateTokens(user, previousToken = null) {
@@ -218,43 +220,15 @@ async function refreshToken(req, token) {
 async function registerCompany(req, { name, email, phone, password, address }) {
     const existing = await Company.findOne({ $or: [{ name }, { email }] });
     if (existing) throw { status: 400, message: 'Company with this name or email already exists' };
-
-    const company = await Company.create({ name, email, phone, password, address: address || {} });
-
-    // New companies begin with a configurable 21-day Business trial. The plan
-    // is provisioned server-side; no payment details are required.
-    const businessPlan = await SubscriptionPlan.findOneAndUpdate(
-        { key: 'business' },
-        { $setOnInsert: { key: 'business', name: 'Business', prices: { XAF: { monthly: 30000, annual: 300000 }, XOF: { monthly: 30000, annual: 300000 }, USD: { monthly: null, annual: null } } } },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
-    const trialStartedAt = new Date();
-    await Subscription.create({ company: company._id, plan: businessPlan._id, currency: 'XAF', status: 'trial', trialStartedAt, trialEndsAt: new Date(trialStartedAt.getTime() + 21 * 86400000), accessPolicy: 'full' });
-
-    const employer = await User.create({
-        company: company._id, role: 'employer',
-        firstName: 'Admin', lastName: 'User',
-        email, phone, password, emailVerified: false
-    });
-    company.primaryEmployer = employer._id;
-    await company.save();
-
-    await sendVerificationCode(req, employer._id);
-
-    await auditHelper.log(req, {
-        action: 'LOGIN',
-        entityType: 'Company',
-        entityId: company._id,
-        entityName: company.name,
-        company: company._id,
-        result: { success: true, statusCode: 201 }
-    });
-
+    const normalizedEmail = String(email).toLowerCase();
+    if (await PendingRegistration.findOne({ email: normalizedEmail })) throw { status: 400, message: 'A registration is already pending for this email. Use resend code or wait for it to expire.' };
+    const code = String(crypto.randomInt(100000, 1000000));
+    const pending = await PendingRegistration.create({ name, email: normalizedEmail, phone, address: address || {}, passwordHash: await bcrypt.hash(password, 12), verificationCode: crypto.createHash('sha256').update(code).digest('hex'), verificationCodeExpires: new Date(Date.now() + 15 * 60 * 1000), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
+    await sendRegistrationCodeEmail(pending.email, 'there', pending.name, code);
     return {
         verificationRequired: true,
-        message: 'Company created. Enter the verification code sent to the email address before signing in.',
-        company: { id: company._id, name: company.name, email: company.email },
-        user: { id: employer._id, firstName: employer.firstName, lastName: employer.lastName, role: employer.role }
+        message: 'Complete email confirmation to create the company account.',
+        registration: { email: pending.email }
     };
 }
 
@@ -264,7 +238,7 @@ async function verifyCaptcha(req, token) {
     const sitekey = process.env.CAPTCHA_SITE_KEY;
     const provider = String(process.env.CAPTCHA_PROVIDER || 'hcaptcha').toLowerCase();
     const verifyUrl = process.env.CAPTCHA_VERIFY_URL || 'https://api.hcaptcha.com/siteverify';
-    if (!secret || !sitekey || !token) throw { status: 503, message: 'CAPTCHA is not configured. Add the hCaptcha keys before enabling registration.' };
+    if (!secret || !sitekey || !token) throw { status: 503, message: 'CAPTCHA is not configured. Add the CAPTCHA keys before enabling registration.' };
     try {
         const body = new URLSearchParams({ secret, response: String(token) });
         if (provider === 'hcaptcha') body.set('sitekey', sitekey);
@@ -300,10 +274,47 @@ async function sendVerificationCode(req, userId) {
     return { success: true, message: 'Verification code sent' };
 }
 
+async function sendRegistrationCodeEmail(email, greeting, companyName, code) {
+    const emailService = require('../utils/emailService');
+    const safeGreeting = String(greeting || 'there').replace(/[&<>"']/g, '');
+    const safeCompany = String(companyName || 'your company').replace(/[&<>"']/g, '');
+    await emailService.send({
+        to: email,
+        subject: 'StockGuardPro - Your email confirmation code',
+        html: `<h2>StockGuardPro email confirmation</h2><p>Hello ${safeGreeting},</p><p>Your confirmation code for <strong>${safeCompany}</strong> is:</p><p style="font-size:32px;font-weight:bold;letter-spacing:8px">${code}</p><p>This code expires in 15 minutes and can be used once.</p>`,
+        text: `Hello ${safeGreeting},\n\nYour StockGuardPro confirmation code for ${safeCompany} is: ${code}\n\nThis code expires in 15 minutes and can be used once.`
+    });
+}
+
+async function resendPendingRegistrationCode(req, email) {
+    const pending = await PendingRegistration.findOne({ email: String(email).trim().toLowerCase() }).select('+verificationCode +verificationCodeExpires');
+    if (!pending) return { success: true, message: 'If the registration is pending, a new code has been sent.' };
+    const code = String(crypto.randomInt(100000, 1000000));
+    pending.verificationCode = crypto.createHash('sha256').update(code).digest('hex');
+    pending.verificationCodeExpires = new Date(Date.now() + 15 * 60 * 1000);
+    await pending.save();
+    await sendRegistrationCodeEmail(pending.email, 'there', pending.name, code);
+    return { success: true, message: 'A new confirmation code has been sent.' };
+}
+
 async function verifyEmailCode(req, email, code) {
     const crypto = require('crypto');
     const normalizedEmail = String(email || '').trim().toLowerCase();
     const hashedCode = crypto.createHash('sha256').update(String(code || '').trim()).digest('hex');
+    const pending = await PendingRegistration.findOne({ email: normalizedEmail, verificationCode: hashedCode, verificationCodeExpires: { $gt: Date.now() } }).select('+verificationCode +verificationCodeExpires');
+    if (pending) {
+        const existing = await Company.findOne({ $or: [{ name: pending.name }, { email: pending.email }] }).select('_id');
+        if (existing) throw { status: 409, message: 'A company with this name or email already exists' };
+        const businessPlan = await SubscriptionPlan.findOneAndUpdate({ key: 'business' }, { $setOnInsert: { key: 'business', name: 'Business', prices: { XAF: { monthly: 30000, annual: 300000 }, XOF: { monthly: 30000, annual: 300000 }, USD: { monthly: null, annual: null } } } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+        const company = await Company.create({ name: pending.name, email: pending.email, phone: pending.phone, password: pending.passwordHash, address: pending.address || {} });
+        const trialStartedAt = new Date();
+        await Subscription.create({ company: company._id, plan: businessPlan._id, currency: 'XAF', status: 'trial', trialStartedAt, trialEndsAt: new Date(trialStartedAt.getTime() + 21 * 86400000), accessPolicy: 'full' });
+        const employer = await User.create({ company: company._id, role: 'employer', firstName: 'Admin', lastName: 'User', email: pending.email, phone: pending.phone, password: pending.passwordHash, emailVerified: true });
+        company.primaryEmployer = employer._id;
+        await company.save();
+        await PendingRegistration.deleteOne({ _id: pending._id });
+        return { success: true, message: 'Email verified and company account created successfully.' };
+    }
     const user = await User.findOne({ email: normalizedEmail, verificationCode: hashedCode, verificationCodeExpires: { $gt: Date.now() } }).select('+verificationCode +verificationCodeExpires');
     if (!user) throw { status: 400, message: 'Invalid or expired verification code' };
     user.emailVerified = true;
@@ -524,6 +535,7 @@ module.exports = {
     changePassword,
     sendVerificationEmail,
     sendVerificationCode,
+    resendPendingRegistrationCode,
     verifyEmailCode,
     verifyEmail
 };

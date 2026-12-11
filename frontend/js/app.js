@@ -167,10 +167,13 @@ class StockGuardProApp {
     }
 
     showRegistrationCaptcha(data, siteKey, provider = 'recaptcha') {
-        if (!siteKey) return ui.showToast('error', 'CAPTCHA unavailable', 'The public hCaptcha site key is not configured.');
-        ui.showModal('Confirm you are human', `<p>Complete the CAPTCHA before we create the company and send the email confirmation code.</p><div id="registration-hcaptcha"></div>`, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>');
+        if (!siteKey) return ui.showToast('error', 'CAPTCHA unavailable', 'The public CAPTCHA site key is not configured.');
+        ui.showModal('Confirm you are human', '<p>Complete the CAPTCHA, then press OK to continue.</p><div id="registration-hcaptcha"></div>', '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" id="registration-captcha-ok" disabled>OK</button>');
+        let captchaToken = '';
+        const continueButton = () => document.getElementById('registration-captcha-ok');
+        const render = () => { const captcha = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha; if (!captcha || !document.getElementById('registration-hcaptcha')) return; captcha.render('registration-hcaptcha', { sitekey: siteKey, callback: token => { captchaToken = token; if (continueButton()) continueButton().disabled = false; }, 'expired-callback': () => { captchaToken = ''; if (continueButton()) continueButton().disabled = true; ui.showToast('warning', 'CAPTCHA expired', 'Please complete the CAPTCHA again.'); }, 'error-callback': () => { captchaToken = ''; if (continueButton()) continueButton().disabled = true; ui.showToast('error', 'CAPTCHA error', 'Please try the CAPTCHA again.'); } }); };
+        continueButton()?.addEventListener('click', () => { if (!captchaToken) return; continueButton().disabled = true; this.submitRegistration(data, captchaToken); });
         const api = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha;
-        const render = () => { const captcha = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha; if (!captcha || !document.getElementById('registration-hcaptcha')) return; captcha.render('registration-hcaptcha', { sitekey: siteKey, callback: token => this.submitRegistration(data, token), 'expired-callback': () => ui.showToast('warning', 'CAPTCHA expired', 'Please complete the CAPTCHA again.'), 'error-callback': () => ui.showToast('error', 'CAPTCHA error', 'Please try the CAPTCHA again.') }); };
         if (api) return render();
         const script = document.querySelector('script[data-captcha-sdk]');
         if (script) { script.addEventListener('load', render, { once: true }); return; }
