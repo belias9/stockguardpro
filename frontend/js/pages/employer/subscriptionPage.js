@@ -52,16 +52,15 @@ class SubscriptionPage {
 
     renderPaymentForm() {
         const area = document.getElementById('subscription-payment-form');
+        if (CONFIG.FEATURES.PAYMENT !== true) { area.innerHTML = '<div class="status-badge pending"><i class="fas fa-pause-circle"></i> MTN Mobile Money and Orange Money subscription integration is awaiting sandbox configuration. No card, bank-transfer or manual payment methods are available.</div>'; return; }
         const selected = this.plans.find(p => String(p._id) === String(this.selectedPlanId)) || this.subscription?.plan || this.plans[0];
         if (!selected) { area.innerHTML = '<p>Choose an active plan to start payment.</p>'; return; }
         const cycle = this.selectedBillingCycle || this.subscription?.billingCycle || 'monthly';
         const price = selected?.prices?.[this.currency]?.[cycle];
         area.innerHTML = `<p>Selected plan: <strong>${utils.escapeHtml(selected?.name || 'Current plan')}</strong> · ${utils.escapeHtml(cycle)}. Payment remains pending until platform verification.</p><p><strong>Expected amount:</strong> ${this.price(price)}</p>
-            <div class="grid-2 gap-3"><div class="form-group"><label>Payment method</label><select id="subscription-method"><option value="manual">Manual payment</option><option value="mobile_money">Mobile Money</option><option value="bank_transfer">Bank transfer</option><option value="card">Card</option></select></div><div class="form-group"><label>Payment reference *</label><input id="subscription-reference" maxlength="160" required></div></div>
+            <div class="grid-2 gap-3"><div class="form-group"><label>Mobile money provider</label><select id="subscription-provider"><option value="mtn_momo">MTN Mobile Money</option><option value="orange_money">Orange Money</option></select></div><div class="form-group"><label>Payment reference *</label><input id="subscription-reference" maxlength="160" required></div></div>
             <div class="form-group"><label>Evidence link (optional HTTPS URL)</label><input id="subscription-evidence" type="url" placeholder="https://…"></div>
-            <button class="btn btn-primary" onclick="pageSubscription.submitPayment()"><i class="fas fa-paper-plane"></i> Submit for verification</button><button class="btn btn-secondary" id="mobile-money-dial" type="button" hidden><i class="fas fa-mobile-alt"></i> Open Mobile Money</button>`;
-        const method = document.getElementById('subscription-method');
-        method?.addEventListener('change', () => { const button = document.getElementById('mobile-money-dial'); if (button) { button.hidden = method.value !== 'mobile_money'; button.onclick = () => { const raw = String(this.mobileMoneyUssdCode || '*126#').trim(); window.location.href = `tel:${encodeURIComponent(raw)}`; }; } });
+            <button class="btn btn-primary" onclick="pageSubscription.submitPayment()"><i class="fas fa-paper-plane"></i> Submit MTN/Orange payment</button>`;
     }
 
     async submitPayment() {
@@ -75,7 +74,7 @@ class SubscriptionPage {
         if (!reference) { ui.showToast('warning','Reference required','Enter your payment reference'); return; }
         if (evidenceUrl && !/^https:\/\//i.test(evidenceUrl)) { ui.showToast('warning','Invalid evidence link','Evidence links must use HTTPS'); return; }
         try {
-            await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: document.getElementById('subscription-method').value, reference, evidenceUrl: evidenceUrl || undefined });
+            await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: 'mobile_money', provider: document.getElementById('subscription-provider').value, reference, evidenceUrl: evidenceUrl || undefined });
             ui.showToast('success','Submitted','Payment is pending platform verification');
             const payments = await subscriptionApi.payments(); this.payments = payments.payments || []; this.renderHistory();
         } catch (error) { ui.showToast('error','Payment request failed',error.message); }

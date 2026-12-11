@@ -166,7 +166,7 @@ class StockGuardProApp {
         await this.submitRegistration(data, '');
     }
 
-    showRegistrationCaptcha(data, siteKey, provider = 'hcaptcha') {
+    showRegistrationCaptcha(data, siteKey, provider = 'recaptcha') {
         if (!siteKey) return ui.showToast('error', 'CAPTCHA unavailable', 'The public hCaptcha site key is not configured.');
         ui.showModal('Confirm you are human', `<p>Complete the CAPTCHA before we create the company and send the email confirmation code.</p><div id="registration-hcaptcha"></div>`, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>');
         const api = provider === 'recaptcha' ? window.grecaptcha : window.hcaptcha;
@@ -314,12 +314,14 @@ class StockGuardProApp {
             if (response.ok && result.features) {
                 CONFIG.FEATURES.AI = result.features.ai === true;
                 CONFIG.FEATURES.WHATSAPP = result.features.whatsapp === true;
+                CONFIG.FEATURES.PAYMENT = result.features.payment === true;
             }
         } catch (err) {
             // Fail closed: disabled modules must not appear when availability
             // cannot be confirmed from the active backend.
             CONFIG.FEATURES.AI = false;
             CONFIG.FEATURES.WHATSAPP = false;
+            CONFIG.FEATURES.PAYMENT = false;
             console.warn('Optional feature availability could not be loaded:', err.message);
         }
     }

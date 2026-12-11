@@ -76,7 +76,7 @@ router.post('/refresh', [
 // ============================================================
 // POST /api/auth/register-company
 // ============================================================
-router.get('/captcha-config', (req, res) => res.json({ success: true, enabled: process.env.REQUIRE_CAPTCHA === 'true', provider: process.env.CAPTCHA_PROVIDER || 'hcaptcha', siteKey: process.env.REQUIRE_CAPTCHA === 'true' ? (process.env.CAPTCHA_SITE_KEY || '') : '' }));
+router.get('/captcha-config', (req, res) => res.json({ success: true, enabled: process.env.REQUIRE_CAPTCHA === 'true', provider: process.env.CAPTCHA_PROVIDER || 'recaptcha', siteKey: process.env.REQUIRE_CAPTCHA === 'true' ? (process.env.CAPTCHA_SITE_KEY || '') : '' }));
 
 router.post('/register-company', [
     body('name').trim().isLength({ min: 2, max: 100 }).withMessage('Company name 2-100 characters'),

@@ -12,7 +12,8 @@ function enabled(value) {
 
 const features = Object.freeze({
     ai: enabled(process.env.ENABLE_AI_FEATURES),
-    whatsapp: enabled(process.env.ENABLE_WHATSAPP_FEATURES)
+    whatsapp: enabled(process.env.ENABLE_WHATSAPP_FEATURES),
+    payment: enabled(process.env.ENABLE_PAYMENT_FEATURES)
 });
 
 function isEnabled(name) {

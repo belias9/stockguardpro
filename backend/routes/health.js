@@ -44,6 +44,7 @@ router.get('/', async (req, res) => {
         features: {
             ai: runtimeFeatures.ai && !!process.env.OPENAI_API_KEY,
             whatsapp: runtimeFeatures.whatsapp && !!process.env.WHATSAPP_ACCESS_TOKEN,
+            payment: runtimeFeatures.payment && !!process.env.PAYMENT_PROVIDER,
             sync: process.env.SYNC_ENABLED === 'true'
         },
         queues: { aiAnalysis: aiQueue },

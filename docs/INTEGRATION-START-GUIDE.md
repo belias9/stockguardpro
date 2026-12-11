@@ -11,7 +11,7 @@ This guide is for the core ERP release. AI and WhatsApp are intentionally disabl
 | Database | MongoDB Atlas | Use separate development, preview and production databases. Atlas: https://www.mongodb.com/atlas/database |
 | Email | SMTP provider or Resend | Required for verification links and password reset. Resend: https://resend.com/features/email-api |
 | SMS | Twilio Verify/Messaging or a local provider | Not implemented yet. API: https://www.twilio.com/docs/messaging/api |
-| CAPTCHA | hCaptcha or reCAPTCHA | Not implemented yet. Guide: https://docs.hcaptcha.com/ |
+| CAPTCHA | Google reCAPTCHA v2 Checkbox | Configure a public site key and backend secret. Guide: https://developers.google.com/recaptcha/docs/display |
 
 Vercel should host the frontend only. Do not put MongoDB credentials or backend JWT secrets in the frontend project.
 
@@ -74,7 +74,7 @@ SMS is not active. Later: create a Twilio account at https://www.twilio.com/, st
 
 ## 6. CAPTCHA / anti-bot — external integration still required
 
-CAPTCHA is not active. Later: create a site key and secret at https://www.hcaptcha.com/, put the site key in frontend configuration and secret in backend configuration, render the widget during registration, verify the token server-side, reject expired/reused/invalid tokens and rate-limit failures. Official guide: https://docs.hcaptcha.com/.
+CAPTCHA uses Google reCAPTCHA v2 Checkbox. Create a site key and secret at https://www.google.com/recaptcha/admin/create, add the Vercel hostname to the allowed domains, put the public site key in frontend configuration and secret in backend configuration, verify the token server-side, reject expired/reused/invalid tokens and rate-limit failures. Official guide: https://developers.google.com/recaptcha/docs/verify.
 
 ## 7. Local-server activation
 
