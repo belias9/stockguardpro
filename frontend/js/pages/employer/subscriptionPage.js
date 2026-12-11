@@ -58,7 +58,7 @@ class SubscriptionPage {
         const cycle = this.selectedBillingCycle || this.subscription?.billingCycle || 'monthly';
         const price = selected?.prices?.[this.currency]?.[cycle];
         area.innerHTML = `<p>Selected plan: <strong>${utils.escapeHtml(selected?.name || 'Current plan')}</strong> · ${utils.escapeHtml(cycle)}. Payment remains pending until platform verification.</p><p><strong>Expected amount:</strong> ${this.price(price)}</p>
-            <div class="grid-2 gap-3"><div class="form-group"><label>Mobile money provider</label><select id="subscription-provider"><option value="mtn_momo">MTN Mobile Money</option><option value="orange_money">Orange Money</option></select></div><div class="form-group"><label>Payment reference *</label><input id="subscription-reference" maxlength="160" required></div></div>
+            <div class="grid-3 gap-3"><div class="form-group"><label>Mobile money provider</label><select id="subscription-provider"><option value="mtn_momo">MTN Mobile Money</option><option value="orange_money">Orange Money</option></select></div><div class="form-group"><label>Payer phone number *</label><input id="subscription-payer-phone" type="tel" placeholder="2376XXXXXXXX" required></div><div class="form-group"><label>Payment reference</label><input id="subscription-reference" maxlength="160" placeholder="Optional note"></div></div>
             <div class="form-group"><label>Evidence link (optional HTTPS URL)</label><input id="subscription-evidence" type="url" placeholder="https://…"></div>
             <button class="btn btn-primary" onclick="pageSubscription.submitPayment()"><i class="fas fa-paper-plane"></i> Submit MTN/Orange payment</button>`;
     }
@@ -74,11 +74,16 @@ class SubscriptionPage {
         if (!reference) { ui.showToast('warning','Reference required','Enter your payment reference'); return; }
         if (evidenceUrl && !/^https:\/\//i.test(evidenceUrl)) { ui.showToast('warning','Invalid evidence link','Evidence links must use HTTPS'); return; }
         try {
-            await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: 'mobile_money', provider: document.getElementById('subscription-provider').value, reference, evidenceUrl: evidenceUrl || undefined });
-            ui.showToast('success','Submitted','Payment is pending platform verification');
+            const payerPhone = document.getElementById('subscription-payer-phone').value.trim();
+            if (!payerPhone) { ui.showToast('warning','Phone required','Enter the MTN or Orange payer phone number'); return; }
+            const submitted = await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: 'mobile_money', provider: document.getElementById('subscription-provider').value, payerPhone, reference: reference || 'Mobile money subscription payment', evidenceUrl: evidenceUrl || undefined });
+            ui.showToast('success','Payment requested','Approve the payment on the MTN phone. StockGuardPro will check the result.');
+            if (submitted.payment?._id) this.pollPaymentStatus(submitted.payment._id);
             const payments = await subscriptionApi.payments(); this.payments = payments.payments || []; this.renderHistory();
         } catch (error) { ui.showToast('error','Payment request failed',error.message); }
     }
+
+    async pollPaymentStatus(id) { for (let attempt = 0; attempt < 12; attempt += 1) { await new Promise(resolve => setTimeout(resolve, 5000)); try { const result = await subscriptionApi.paymentStatus(id); if (result.status === 'verified' || result.status === 'failed') { ui.showToast(result.status === 'verified' ? 'success' : 'error', result.status === 'verified' ? 'Payment confirmed' : 'Payment failed', result.status === 'verified' ? 'Your subscription is now active.' : 'The mobile-money payment was not completed.'); await this.render(this.container); return; } } catch (_) {} } }
 
     renderHistory() {
         const target = document.getElementById('subscription-history');
