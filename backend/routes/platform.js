@@ -47,8 +47,9 @@ function validatePlanAIServices(value, features) {
 const validPlanPrices = prices => !prices || ['XAF','XOF','USD'].every(currency => !prices[currency] || ['monthly','annual'].every(cycle => prices[currency][cycle] == null || (Number.isFinite(Number(prices[currency][cycle])) && Number(prices[currency][cycle]) >= 0)));
 const validPlanLimits = limits => !limits || typeof limits === 'object' && !Array.isArray(limits) && Object.values(limits).every(value => Number.isFinite(Number(value)) && Number(value) >= 0);
 const audit = (req, fields) => platformService.writeAudit(req, fields);
-const setSessionCookie = (res, token) => res.setHeader('Set-Cookie', `sgp_platform_session=${encodeURIComponent(token)}; Path=/api/platform; HttpOnly; SameSite=Strict; Max-Age=28800${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
-const clearSessionCookie = res => res.setHeader('Set-Cookie', `sgp_platform_session=; Path=/api/platform; HttpOnly; SameSite=Strict; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+const platformCookieSameSite = String(process.env.PLATFORM_COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'None' : 'Strict'));
+const setSessionCookie = (res, token) => res.setHeader('Set-Cookie', `sgp_platform_session=${encodeURIComponent(token)}; Path=/api/platform; HttpOnly; SameSite=${platformCookieSameSite}; Max-Age=28800${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
+const clearSessionCookie = res => res.setHeader('Set-Cookie', `sgp_platform_session=; Path=/api/platform; HttpOnly; SameSite=${platformCookieSameSite}; Max-Age=0${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
 const issueSession = async (admin, req) => {
     const jti = crypto.randomUUID();
     const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000);
