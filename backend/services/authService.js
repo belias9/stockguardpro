@@ -221,7 +221,14 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     const existing = await Company.findOne({ $or: [{ name }, { email }] });
     if (existing) throw { status: 400, message: 'Company with this name or email already exists' };
     const normalizedEmail = String(email).toLowerCase();
-    if (await PendingRegistration.findOne({ email: normalizedEmail })) throw { status: 400, message: 'A registration is already pending for this email. Use resend code or wait for it to expire.' };
+    const pendingRegistration = await PendingRegistration.findOne({ email: normalizedEmail }).select('_id');
+    if (pendingRegistration && process.env.REQUIRE_EMAIL_VERIFICATION === 'true') {
+        throw { status: 400, message: 'A registration is already pending for this email. Use resend code or wait for it to expire.' };
+    }
+    // Email verification is temporarily disabled. Remove only the abandoned
+    // pending registration for this exact email so it cannot block CAPTCHA-only
+    // registration. Pending records are never company accounts.
+    if (pendingRegistration) await PendingRegistration.deleteOne({ _id: pendingRegistration._id });
     const code = String(crypto.randomInt(100000, 1000000));
     const pending = await PendingRegistration.create({ name, email: normalizedEmail, phone, address: address || {}, passwordHash: await bcrypt.hash(password, 12), verificationCode: crypto.createHash('sha256').update(code).digest('hex'), verificationCodeExpires: new Date(Date.now() + 15 * 60 * 1000), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
     if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true') {
