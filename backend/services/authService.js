@@ -224,7 +224,12 @@ async function registerCompany(req, { name, email, phone, password, address }) {
     if (await PendingRegistration.findOne({ email: normalizedEmail })) throw { status: 400, message: 'A registration is already pending for this email. Use resend code or wait for it to expire.' };
     const code = String(crypto.randomInt(100000, 1000000));
     const pending = await PendingRegistration.create({ name, email: normalizedEmail, phone, address: address || {}, passwordHash: await bcrypt.hash(password, 12), verificationCode: crypto.createHash('sha256').update(code).digest('hex'), verificationCodeExpires: new Date(Date.now() + 15 * 60 * 1000), expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000) });
-    await sendRegistrationCodeEmail(pending.email, 'there', pending.name, code);
+    if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true') {
+        await sendRegistrationCodeEmail(pending.email, 'there', pending.name, code);
+    } else {
+        const verified = await verifyEmailCode(req, normalizedEmail, code);
+        return userLogin(req, { email: normalizedEmail, password, companyId: verified.companyId });
+    }
     return {
         verificationRequired: true,
         message: 'Complete email confirmation to create the company account.',
@@ -313,7 +318,7 @@ async function verifyEmailCode(req, email, code) {
         company.primaryEmployer = employer._id;
         await company.save();
         await PendingRegistration.deleteOne({ _id: pending._id });
-        return { success: true, message: 'Email verified and company account created successfully.' };
+        return { success: true, companyId: company._id, message: 'Email verified and company account created successfully.' };
     }
     const user = await User.findOne({ email: normalizedEmail, verificationCode: hashedCode, verificationCodeExpires: { $gt: Date.now() } }).select('+verificationCode +verificationCodeExpires');
     if (!user) throw { status: 400, message: 'Invalid or expired verification code' };
