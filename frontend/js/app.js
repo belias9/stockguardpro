@@ -64,6 +64,7 @@ class StockGuardProApp {
         document.getElementById('register-form')?.addEventListener('submit', e => {
             e.preventDefault(); this.handleRegister();
         });
+        this.setupRegistrationPasswordControls();
         document.getElementById('back-to-company')?.addEventListener('click', () => {
             document.getElementById('user-login-step').classList.add('hidden');
             document.getElementById('company-login-step').classList.remove('hidden');
@@ -129,6 +130,42 @@ class StockGuardProApp {
         });
     }
 
+    setupRegistrationPasswordControls() {
+        const password = document.getElementById('reg-password');
+        const confirmation = document.getElementById('reg-confirm-password');
+        if (!password || !confirmation) return;
+        const toggleVisibility = (input, button) => {
+            const visible = input.type === 'text';
+            input.type = visible ? 'password' : 'text';
+            const label = input.id === 'reg-password' ? 'password' : 'confirmation password';
+            button.setAttribute('aria-label', `${visible ? 'Show' : 'Hide'} ${label}`);
+            button.setAttribute('aria-pressed', String(!visible));
+            button.querySelector('i')?.classList.toggle('fa-eye', visible);
+            button.querySelector('i')?.classList.toggle('fa-eye-slash', !visible);
+        };
+        document.getElementById('toggle-reg-password')?.addEventListener('click', event => toggleVisibility(password, event.currentTarget));
+        document.getElementById('toggle-reg-confirm-password')?.addEventListener('click', event => toggleVisibility(confirmation, event.currentTarget));
+        const updateStrength = () => {
+            const value = password.value;
+            const checks = [value.length >= 8, /[a-z]/.test(value), /[A-Z]/.test(value), /\d/.test(value), /[^A-Za-z0-9]/.test(value)];
+            const score = checks.filter(Boolean).length;
+            const strength = score <= 2 ? 'Weak' : score <= 3 ? 'Fair' : score === 4 ? 'Good' : 'Strong';
+            const strengthEl = document.getElementById('reg-password-strength');
+            strengthEl.textContent = value ? `Password strength: ${strength}` : '';
+            strengthEl.className = `password-strength ${value ? `password-strength-${strength.toLowerCase()}` : ''}`;
+        };
+        const updateMatch = () => {
+            const matchEl = document.getElementById('reg-password-match');
+            if (!confirmation.value) { matchEl.textContent = ''; matchEl.className = 'password-match'; return; }
+            const matches = password.value === confirmation.value;
+            matchEl.textContent = matches ? 'Passwords match' : 'Passwords do not match';
+            matchEl.className = `password-match ${matches ? 'password-match-success' : 'password-match-error'}`;
+            confirmation.setCustomValidity(matches ? '' : 'Passwords do not match');
+        };
+        password.addEventListener('input', () => { updateStrength(); updateMatch(); });
+        confirmation.addEventListener('input', updateMatch);
+    }
+
     async handleCompanyLogin() {
         const name = document.getElementById('company-name').value;
         const password = document.getElementById('company-password').value;
@@ -153,11 +190,19 @@ class StockGuardProApp {
     }
 
     async handleRegister() {
+        const password = document.getElementById('reg-password').value;
+        const confirmation = document.getElementById('reg-confirm-password').value;
+        if (password !== confirmation) {
+            document.getElementById('reg-confirm-password').setCustomValidity('Passwords do not match');
+            document.getElementById('reg-confirm-password').reportValidity();
+            return;
+        }
+        document.getElementById('reg-confirm-password').setCustomValidity('');
         const data = {
             name: document.getElementById('reg-company-name').value,
             email: document.getElementById('reg-email').value,
             phone: document.getElementById('reg-phone').value,
-            password: document.getElementById('reg-password').value,
+            password,
             address: { street: document.getElementById('reg-address').value }
         };
         let captchaConfig;

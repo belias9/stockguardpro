@@ -1,4 +1,15 @@
 <h2>Register Company</h2>
+<style>
+    .password-input-wrapper { position: relative; }
+    .password-input-wrapper input { padding-right: 3rem; }
+    .password-toggle { position: absolute; top: 50%; right: .75rem; transform: translateY(-50%); border: 0; padding: .25rem; color: var(--text-muted); background: transparent; cursor: pointer; }
+    .password-toggle:hover, .password-toggle:focus { color: var(--primary-color); }
+    .password-strength, .password-match { min-height: 1.2rem; margin-top: .35rem; font-size: .75rem; }
+    .password-strength-weak, .password-match-error { color: var(--danger-color, #dc2626); }
+    .password-strength-fair { color: var(--warning-color, #d97706); }
+    .password-strength-good { color: var(--primary-color); }
+    .password-strength-strong, .password-match-success { color: var(--success-color, #16a34a); }
+</style>
 <form id="register-form">
     <div class="form-group">
         <label for="reg-company-name">Company Name</label>
@@ -14,7 +25,19 @@
     </div>
     <div class="form-group">
         <label for="reg-password">Password</label>
-        <input type="password" id="reg-password" required minlength="8">
+        <div class="password-input-wrapper">
+            <input type="password" id="reg-password" required minlength="8" autocomplete="new-password">
+            <button type="button" class="password-toggle" id="toggle-reg-password" aria-label="Show password" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
+        </div>
+        <div id="reg-password-strength" class="password-strength" aria-live="polite"></div>
+    </div>
+    <div class="form-group">
+        <label for="reg-confirm-password">Confirm Password</label>
+        <div class="password-input-wrapper">
+            <input type="password" id="reg-confirm-password" required minlength="8" autocomplete="new-password">
+            <button type="button" class="password-toggle" id="toggle-reg-confirm-password" aria-label="Show confirmation password" aria-pressed="false"><i class="fas fa-eye" aria-hidden="true"></i></button>
+        </div>
+        <div id="reg-password-match" class="password-match" aria-live="polite"></div>
     </div>
     <div class="form-group">
         <label for="reg-address">Address</label>
