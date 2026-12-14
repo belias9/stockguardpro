@@ -152,104 +152,20 @@ class StockGuardProApp {
         else ui.showToast('error', 'Login Failed', res.error);
     }
 
-    
     async handleRegister() {
-        const password = document.getElementById('reg-password').value;
-        const confirmPassword = document.getElementById('reg-confirm-password').value;
-
-        if (password.length < 8) {
-            return ui.showToast('warning', 'Weak password', 'Your password must contain at least 8 characters.');
-        }
-
-        const score = [
-            password.length >= 8,
-            /[a-z]/.test(password),
-            /[A-Z]/.test(password),
-            /[0-9]/.test(password),
-            /[^A-Za-z0-9]/.test(password)
-        ].filter(Boolean).length;
-
-        if (score < 5) {
-            return ui.showToast('warning', 'Password too weak', 'Use at least 8 characters, uppercase, lowercase, a number and a special character.');
-        }
-
-        if (password !== confirmPassword) {
-            return ui.showToast('warning', 'Password mismatch', 'Your passwords do not match.');
-        }
-
         const data = {
             name: document.getElementById('reg-company-name').value,
             email: document.getElementById('reg-email').value,
             phone: document.getElementById('reg-phone').value,
-            password: password,
+            password: document.getElementById('reg-password').value,
             address: { street: document.getElementById('reg-address').value }
         };
-
         let captchaConfig;
-        try {
-            captchaConfig = await auth.captchaConfig();
-        } catch (error) {
-            return ui.showToast('error', 'Registration unavailable', error.message);
-        }
-
-        if (captchaConfig.enabled) {
-            return this.showRegistrationCaptcha(data, captchaConfig.siteKey, captchaConfig.provider);
-        }
-
+        try { captchaConfig = await auth.captchaConfig(); } catch (error) { return ui.showToast('error', 'Registration unavailable', error.message); }
+        if (captchaConfig.enabled) return this.showRegistrationCaptcha(data, captchaConfig.siteKey, captchaConfig.provider);
         await this.submitRegistration(data, '');
     }
-
-
-    function checkPasswordStrength(password) {
-        const strengthDisplay = document.getElementById('password-strength');
-
-        if (!strengthDisplay) return;
-
-        if (!password) {
-            strengthDisplay.textContent = '';
-            return;
-        }
-
-        let score = 0;
-
-        if (password.length >= 8) score++;
-        if (/[a-z]/.test(password)) score++;
-        if (/[A-Z]/.test(password)) score++;
-        if (/[0-9]/.test(password)) score++;
-        if (/[^A-Za-z0-9]/.test(password)) score++;
-
-        if (score <= 2) {
-            strengthDisplay.textContent = 'Weak password';
-            strengthDisplay.style.color = '#dc3545';
-        } else if (score <= 4) {
-            strengthDisplay.textContent = 'Medium password';
-            strengthDisplay.style.color = '#d97706';
-        } else {
-            strengthDisplay.textContent = 'Strong password';
-            strengthDisplay.style.color = '#16a34a';
-        }
-    }
-
-    function checkPasswordMatch() {
-        const password = document.getElementById('reg-password').value;
-        const confirmPassword = document.getElementById('reg-confirm-password').value;
-        const message = document.getElementById('password-match-message');
-
-        if (!confirmPassword) {
-            message.textContent = '';
-            return;
-        }
-
-        if (password === confirmPassword) {
-            message.textContent = '✓ Passwords match';
-            message.style.color = '#16a34a';
-        } else {
-            message.textContent = '✗ Passwords do not match';
-            message.style.color = '#dc3545';
-        }
-    }
-
-
+    
     showRegistrationCaptcha(data, siteKey, provider = 'recaptcha') {
         if (!siteKey) return ui.showToast('error', 'CAPTCHA unavailable', 'The public CAPTCHA site key is not configured.');
         ui.showModal('Confirm you are human', '<p>Complete the CAPTCHA, then press OK to continue.</p><div id="registration-hcaptcha"></div>', '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" id="registration-captcha-ok" disabled>OK</button>');
