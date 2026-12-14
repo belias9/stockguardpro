@@ -57,7 +57,7 @@ class SettingsPage {
             ['inventoryAlerts', 'Low and out of stock alerts'], ['faultyGoods', 'Outstanding goods / exceptions'], ['aiInsights', 'AI report insights']
         ];
         const managerSections = this.companyProfile?.settings?.endOfDayManagerSections || ['goodsBought','attendance','cashier','transfers','inventoryAlerts','faultyGoods'];
-        container.innerHTML = `<style>.settings-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.settings-tabs button.active{background:var(--primary-color);color:#fff}</style><div class="settings-tabs" id="settings-tabs"><button class="btn btn-secondary active" data-settings-tab="all">All</button><button class="btn btn-secondary" data-settings-tab="company">Company</button><button class="btn btn-secondary" data-settings-tab="operations">Operations</button><button class="btn btn-secondary" data-settings-tab="attendance">Attendance</button><button class="btn btn-secondary" data-settings-tab="security">Security</button><button class="btn btn-secondary" data-settings-tab="integrations">Integrations</button></div>
+        container.innerHTML = `<style>.settings-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.settings-tabs button.active{background:var(--primary-color);color:#fff}</style><div class="settings-tabs" id="settings-tabs"><button class="btn btn-secondary active" data-settings-tab="all">All</button><button class="btn btn-secondary" data-settings-tab="company">Company</button><button class="btn btn-secondary" data-settings-tab="operations">Operations</button><button class="btn btn-secondary" data-settings-tab="permissions">Permissions</button><button class="btn btn-secondary" data-settings-tab="attendance">Attendance</button><button class="btn btn-secondary" data-settings-tab="integrations">Integrations</button><button class="btn btn-secondary" data-settings-tab="security">Security</button></div>
             ${this.subscription?.plan?.features?.includes('local_server') ? `<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-server"></i> Local Server Activation</h3></div><div class="card-body"><p class="text-secondary">Request a branch LAN server activation code. A platform Super Admin must approve the request before a code is issued.</p><div class="grid-2 gap-3"><div class="form-group"><label>Server name</label><input id="local-server-name" placeholder="Branch office server"></div><div class="form-group"><label>Server ID</label><input id="local-server-id" placeholder="Unique server identifier"></div></div><div class="form-group"><label>Branches for this server</label><div class="grid-2 gap-2">${(this.branches || []).map(branch => `<label class="flex items-center gap-2"><input type="checkbox" class="local-server-branch" value="${branch._id}"> ${utils.escapeHtml(branch.name)} (${utils.escapeHtml(branch.code)})</label>`).join('') || '<span class="text-muted">Create an active branch first.</span>'}</div></div><button class="btn btn-primary" onclick="pageSettings.requestLocalServerActivation()"><i class="fas fa-paper-plane"></i> Request Activation Code</button></div></div>` : ''}
             <div class="card mb-4">
                 <div class="card-header"><h3><i class="fas fa-building"></i> Company Information</h3></div>
@@ -258,10 +258,12 @@ class SettingsPage {
     setupSettingsTabs(container) {
         const category = text => {
             const value = text.toLowerCase();
-            if (/password|security|manager administration|device/.test(value)) return 'security';
-            if (/attendance|end-of-day|salary|payroll/.test(value)) return 'attendance';
-            if (/whatsapp|integration|local server/.test(value)) return 'integrations';
-            if (/category|unit|currency|receipt|inventory|report/.test(value)) return 'operations';
+            if (/password|company login security|change password/.test(value)) return 'security';
+            if (/manager administration|manager end-of-day report access|manager report access/.test(value)) return 'permissions';
+            if (/attendance|attendance device|clock-in|clock-out|deduction/.test(value)) return 'attendance';
+            if (/whatsapp|local server|integration/.test(value)) return 'integrations';
+            if (/category|unit|currency|receipt template/.test(value)) return 'operations';
+            if (/company information|company branding|company login/.test(value)) return 'company';
             return 'company';
         };
         const cards = [...container.querySelectorAll('.card')];
