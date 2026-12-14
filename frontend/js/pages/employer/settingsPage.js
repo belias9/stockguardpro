@@ -5,9 +5,11 @@ class SettingsPage {
         if (auth.user?.role !== 'employer') return this.renderEmployee(container);
         container.innerHTML = ui.loader();
         try {
-            const [res, profile] = await Promise.all([settingsApi.get(), api.get('/company/profile')]);
+            const [res, profile, subscription, branchResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list().catch(() => ({ branches: [] }))]);
             this.customization = res.customization;
             this.companyProfile = profile.company;
+            this.subscription = subscription.subscription;
+            this.branches = (branchResult.branches || []).filter(branch => branch.isActive);
             this.build(container);
         } catch (err) {
             container.innerHTML = ui.errorState(err.message);
@@ -29,6 +31,23 @@ class SettingsPage {
         catch (err) { ui.showToast('error', 'Could not update profile', err.message); }
     }
 
+    async requestLocalServerActivation() {
+        const serverName = document.getElementById('local-server-name')?.value.trim();
+        const serverId = document.getElementById('local-server-id')?.value.trim();
+        const branchIds = [...document.querySelectorAll('.local-server-branch:checked')].map(input => input.value);
+        if (!serverName || !serverId || !branchIds.length) return ui.showToast('warning', 'Missing information', 'Enter a server name, server ID and at least one branch ID.');
+        try { const result = await api.post('/company/local-server-activation/request', { serverName, serverId, branchIds }); ui.showToast('success', 'Request submitted', result.request?.status === 'pending' ? 'The platform Super Admin must approve this activation.' : 'Activation request saved.'); }
+        catch (err) { ui.showToast('error', 'Activation request failed', err.message); }
+    }
+
+    async requestCompanyPasswordChange() {
+        const currentPassword = document.getElementById('company-current-password')?.value || '';
+        const newPassword = document.getElementById('company-new-password')?.value || '';
+        if (newPassword.length < 8) return ui.showToast('warning', 'Validation', 'The new company password must be at least 8 characters.');
+        try { const result = await api.post('/company/password-change-request', { currentPassword, newPassword }); ui.showToast('success', 'Request submitted', result.message); document.getElementById('company-current-password').value = ''; document.getElementById('company-new-password').value = ''; }
+        catch (err) { ui.showToast('error', 'Password request failed', err.message); }
+    }
+
     build(container) {
         const c = this.customization;
         const companySettings = this.companyProfile?.settings || {};
@@ -38,7 +57,8 @@ class SettingsPage {
             ['inventoryAlerts', 'Low and out of stock alerts'], ['faultyGoods', 'Outstanding goods / exceptions'], ['aiInsights', 'AI report insights']
         ];
         const managerSections = this.companyProfile?.settings?.endOfDayManagerSections || ['goodsBought','attendance','cashier','transfers','inventoryAlerts','faultyGoods'];
-        container.innerHTML = `
+        container.innerHTML = `<style>.settings-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}.settings-tabs button.active{background:var(--primary-color);color:#fff}</style><div class="settings-tabs" id="settings-tabs"><button class="btn btn-secondary active" data-settings-tab="all">All</button><button class="btn btn-secondary" data-settings-tab="company">Company</button><button class="btn btn-secondary" data-settings-tab="operations">Operations</button><button class="btn btn-secondary" data-settings-tab="attendance">Attendance</button><button class="btn btn-secondary" data-settings-tab="security">Security</button><button class="btn btn-secondary" data-settings-tab="integrations">Integrations</button></div>
+            ${this.subscription?.plan?.features?.includes('local_server') ? `<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-server"></i> Local Server Activation</h3></div><div class="card-body"><p class="text-secondary">Request a branch LAN server activation code. A platform Super Admin must approve the request before a code is issued.</p><div class="grid-2 gap-3"><div class="form-group"><label>Server name</label><input id="local-server-name" placeholder="Branch office server"></div><div class="form-group"><label>Server ID</label><input id="local-server-id" placeholder="Unique server identifier"></div></div><div class="form-group"><label>Branches for this server</label><div class="grid-2 gap-2">${(this.branches || []).map(branch => `<label class="flex items-center gap-2"><input type="checkbox" class="local-server-branch" value="${branch._id}"> ${utils.escapeHtml(branch.name)} (${utils.escapeHtml(branch.code)})</label>`).join('') || '<span class="text-muted">Create an active branch first.</span>'}</div></div><button class="btn btn-primary" onclick="pageSettings.requestLocalServerActivation()"><i class="fas fa-paper-plane"></i> Request Activation Code</button></div></div>` : ''}
             <div class="card mb-4">
                 <div class="card-header"><h3><i class="fas fa-building"></i> Company Information</h3></div>
                 <div class="card-body">
@@ -46,6 +66,7 @@ class SettingsPage {
                     <button class="btn btn-primary" onclick="pageSettings.saveCompanyProfile()"><i class="fas fa-save"></i> Save company information</button>
                 </div>
             </div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-lock"></i> Company Login Security</h3></div><div class="card-body"><p class="text-secondary">Company password changes require approval from the platform Super Admin. The Super Admin never sees the password.</p><div class="grid-2 gap-3"><div class="form-group"><label>Current company password</label><input type="password" id="company-current-password" autocomplete="current-password"></div><div class="form-group"><label>New company password</label><input type="password" id="company-new-password" minlength="8" autocomplete="new-password"></div></div><button class="btn btn-primary" onclick="pageSettings.requestCompanyPasswordChange()"><i class="fas fa-paper-plane"></i> Request Password Change</button></div></div>
             <div class="card mb-4" id="company-branding">
                 <div class="card-header"><h3><i class="fas fa-image"></i> Company Branding</h3></div>
                 <div class="card-body"><p class="text-secondary">Upload your company logo or create a simple initials logo. The saved logo is used on company receipts.</p>
@@ -229,8 +250,26 @@ class SettingsPage {
                 </div>
             </div>
         `;  
+        this.setupSettingsTabs(container);
         this.updateDeductionLabels();
         this.loadDeviceStatus();
+    }
+
+    setupSettingsTabs(container) {
+        const category = text => {
+            const value = text.toLowerCase();
+            if (/password|security|manager administration|device/.test(value)) return 'security';
+            if (/attendance|end-of-day|salary|payroll/.test(value)) return 'attendance';
+            if (/whatsapp|integration|local server/.test(value)) return 'integrations';
+            if (/category|unit|currency|receipt|inventory|report/.test(value)) return 'operations';
+            return 'company';
+        };
+        const cards = [...container.querySelectorAll('.card')];
+        container.querySelectorAll('[data-settings-tab]').forEach(button => button.addEventListener('click', () => {
+            const selected = button.dataset.settingsTab;
+            container.querySelectorAll('[data-settings-tab]').forEach(item => item.classList.toggle('active', item === button));
+            cards.forEach(card => { card.hidden = selected !== 'all' && category(card.textContent || '') !== selected; });
+        }));
     }
     async saveCompanyName() {
         const input = document.getElementById('company-name-input');
@@ -446,8 +485,8 @@ class SettingsPage {
         }
         
         try {
-            await authApi.changePassword(current, newP);
-            ui.showToast('success', 'Changed', 'Password updated');
+            const result = await authApi.changePassword(current, newP);
+            ui.showToast(result.pendingApproval ? 'info' : 'success', result.pendingApproval ? 'Approval requested' : 'Changed', result.message || 'Password updated');
             document.getElementById('cp-current').value = '';
             document.getElementById('cp-new').value = '';
             document.getElementById('cp-confirm').value = '';

@@ -45,9 +45,28 @@ router.use(protect, authorize('employer'));
 
 router.post('/local-server-activation/request', async (req, res, next) => {
     try {
+        const { getCompanyPlan } = require('../../services/subscriptionFeatureService');
+        const subscription = await getCompanyPlan(req.user.company);
+        if (!(subscription.plan.features || []).includes('local_server')) return res.status(403).json({ success: false, error: 'Local server activation is not included in your current plan', code: 'PLAN_FEATURE_REQUIRED' });
         const result = await localServerActivationService.requestActivation({ company: req.user.company, requestedBy: req.user._id, serverName: req.body.serverName, serverId: req.body.serverId, branchIds: req.body.branchIds });
         res.status(201).json({ success: true, request: { id: result._id, status: result.status, serverName: result.serverName, serverId: result.serverId, requestedBranches: result.requestedBranches } });
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/password-change-request', async (req, res, next) => {
+    try {
+        const currentPassword = String(req.body.currentPassword || '');
+        const newPassword = String(req.body.newPassword || '');
+        if (newPassword.length < 8) return res.status(400).json({ success: false, error: 'Password must be at least 8 characters' });
+        const company = await Company.findById(req.user.company).select('+password');
+        if (!company || !(await company.comparePassword(currentPassword))) return res.status(401).json({ success: false, error: 'Current company password is incorrect' });
+        const PlatformApproval = require('../../models/PlatformApproval');
+        const existing = await PlatformApproval.findOne({ company: company._id, requestType: 'company_password_change', targetType: 'Company', status: 'pending' });
+        if (existing) return res.status(202).json({ success: true, pendingApproval: true, message: 'Company password change is already awaiting Super Admin approval.' });
+        const bcrypt = require('bcryptjs');
+        await PlatformApproval.create({ company: company._id, requestedBy: req.user._id, requestType: 'company_password_change', targetId: company._id, targetType: 'Company', passwordHash: await bcrypt.hash(newPassword, 12) });
+        res.status(202).json({ success: true, pendingApproval: true, message: 'Company password change submitted for Super Admin approval.' });
+    } catch (err) { next(err); }
 });
 
 router.get('/profile', async (req, res, next) => {

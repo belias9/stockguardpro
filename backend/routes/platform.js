@@ -23,13 +23,14 @@ const fs = require('fs');
 const path = require('path');
 const platformService = require('../services/platformService');
 const { syncPlanFeaturesToCompanies } = require('../services/subscriptionFeatureService');
-const { protectPlatform, platformPermission, PLATFORM_ROLE_PERMISSIONS } = require('../middleware/platformAuth');
+const { protectPlatform, platformPermission, platformRole, PLATFORM_ROLE_PERMISSIONS } = require('../middleware/platformAuth');
 const localServerActivationService = require('../services/localServerActivationService');
 const LocalServerActivation = require('../models/LocalServerActivation');
 const { authLimiter } = require('../middleware/ratelimiter');
 const { AI_SERVICE_CATALOG, AI_SERVICE_KEYS } = require('../services/ai/planServiceCatalog');
 const { clearPlatformNameCache } = require('../services/platformBrandingService');
 const TutorialVideo = require('../models/TutorialVideo');
+const PlatformApproval = require('../models/PlatformApproval');
 
 const PLATFORM_ROLES = ['super_admin', 'operations_admin', 'billing_manager', 'support_agent', 'technical_admin', 'auditor'];
 const pageArgs = query => ({ page: Math.max(1, Number.parseInt(query.page, 10) || 1), limit: Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 25)) });
@@ -45,7 +46,7 @@ function validatePlanAIServices(value, features) {
     return { value: services };
 }
 const validPlanPrices = prices => !prices || ['XAF','XOF','USD'].every(currency => !prices[currency] || ['monthly','annual'].every(cycle => prices[currency][cycle] == null || (Number.isFinite(Number(prices[currency][cycle])) && Number(prices[currency][cycle]) >= 0)));
-const validPlanLimits = limits => !limits || typeof limits === 'object' && !Array.isArray(limits) && Object.values(limits).every(value => Number.isFinite(Number(value)) && Number(value) >= 0);
+const validPlanLimits = limits => !limits || typeof limits === 'object' && !Array.isArray(limits) && Object.entries(limits).every(([key, value]) => Number.isFinite(Number(value)) && Number(value) >= 0 && (key !== 'inventoryImportRows' || Number(value) <= 3000));
 const audit = (req, fields) => platformService.writeAudit(req, fields);
 const platformCookieSameSite = String(process.env.PLATFORM_COOKIE_SAMESITE || (process.env.NODE_ENV === 'production' ? 'None' : 'Strict'));
 const setSessionCookie = (res, token) => res.setHeader('Set-Cookie', `sgp_platform_session=${encodeURIComponent(token)}; Path=/api/platform; HttpOnly; SameSite=${platformCookieSameSite}; Max-Age=28800${process.env.NODE_ENV === 'production' ? '; Secure' : ''}`);
@@ -90,7 +91,7 @@ router.get('/public-settings', async (req, res, next) => {
 });
 
 router.get('/tutorial-videos', async (req, res, next) => {
-    try { const videos = await TutorialVideo.find({}).select('role title videoUrl videoData videoMimeType updatedAt').lean(); res.json({ success: true, videos }); }
+    try { const videos = await TutorialVideo.find({}).select('role title taskKey page slideIndex videoUrl videoData videoMimeType updatedAt').lean(); res.json({ success: true, videos }); }
     catch (err) { next(err); }
 });
 
@@ -105,19 +106,66 @@ router.put('/tutorial-videos/:role', platformPermission('settings.manage'), asyn
         const roles = ['employer', 'manager', 'cashier', 'sales', 'shop_buyer', 'stock', 'main_stock', 'accounting', 'employee'];
         if (!roles.includes(req.params.role)) return res.status(400).json({ success: false, error: 'Invalid tutorial role' });
         const title = String(req.body.title || 'Workflow tutorial').trim().slice(0, 160);
+        const taskKey = String(req.body.taskKey || '').trim().slice(0, 160);
+        const page = String(req.body.page || '').trim().slice(0, 80);
+        const slideIndex = req.body.slideIndex === '' || req.body.slideIndex === null || req.body.slideIndex === undefined ? null : Number(req.body.slideIndex);
+        if (slideIndex !== null && (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex > 50)) return res.status(400).json({ success: false, error: 'Tutorial step must be a valid non-negative number' });
         const videoUrl = String(req.body.videoUrl || '').trim();
         const videoData = String(req.body.videoData || '');
         const videoMimeType = String(req.body.videoMimeType || '').trim().toLowerCase();
         if (videoUrl && !/^https:\/\//i.test(videoUrl)) return res.status(400).json({ success: false, error: 'Video URL must use HTTPS' });
+        if (videoData && videoData.length > 14500000) return res.status(400).json({ success: false, error: 'Uploaded video is too large. Use a video under 10 MB or provide an HTTPS video URL.' });
         if (videoData && !/^data:video\/(mp4|webm|ogg);base64,[A-Za-z0-9+/=]+$/i.test(videoData)) return res.status(400).json({ success: false, error: 'Video upload must be MP4, WebM or OGG data' });
         if (videoData && !['video/mp4', 'video/webm', 'video/ogg'].includes(videoMimeType)) return res.status(400).json({ success: false, error: 'A supported video MIME type is required' });
-        const video = await TutorialVideo.findOneAndUpdate({ role: req.params.role }, { title, videoUrl, videoData, videoMimeType, updatedBy: req.platformAdmin._id }, { upsert: true, new: true, runValidators: true });
+        const video = await TutorialVideo.findOneAndUpdate({ role: req.params.role }, { title, taskKey, page, slideIndex, videoUrl, videoData, videoMimeType, updatedBy: req.platformAdmin._id }, { upsert: true, new: true, runValidators: true });
         res.json({ success: true, video });
     } catch (err) { next(err); }
 });
 
 router.delete('/tutorial-videos/:role', platformPermission('settings.manage'), async (req, res, next) => {
     try { await TutorialVideo.deleteOne({ role: req.params.role }); res.json({ success: true }); } catch (err) { next(err); }
+});
+router.get('/approvals', platformRole('super_admin'), async (req, res, next) => {
+    try {
+        const status = ['pending', 'approved', 'rejected'].includes(String(req.query.status)) ? String(req.query.status) : 'pending';
+        const approvals = await PlatformApproval.find({ status }).populate('company', 'name email').populate('requestedBy', 'firstName lastName email').sort({ createdAt: -1 }).limit(200).lean();
+        res.json({ success: true, approvals });
+    } catch (e) { next(e); }
+});
+router.post('/approvals/:id/decision', platformRole('super_admin'), async (req, res, next) => {
+    try {
+        const decision = String(req.body.decision || '');
+        if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ success: false, error: 'Decision must be approve or reject' });
+        const approval = await PlatformApproval.findOne({ _id: req.params.id, status: 'pending' }).select('+passwordHash');
+        if (!approval) return res.status(404).json({ success: false, error: 'Pending approval not found' });
+        if (decision === 'approve') {
+            if (approval.requestType === 'branch_deactivation') {
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isActive: true });
+                if (!branch) return res.status(409).json({ success: false, error: 'Branch is already inactive or unavailable' });
+                const activeUsers = await User.countDocuments({ company: approval.company, branch: branch._id, isActive: true });
+                if (activeUsers) return res.status(409).json({ success: false, error: `Move or deactivate ${activeUsers} active employee(s) before approving this branch deactivation` });
+                branch.isActive = false; await branch.save();
+            } else if (approval.requestType === 'warehouse_deactivation') {
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isActive: true });
+                if (!warehouse) return res.status(409).json({ success: false, error: 'Warehouse is already inactive or unavailable' });
+                const Inventory = require('../models/Inventory');
+                const stock = await Inventory.countDocuments({ warehouse: warehouse._id, isActive: true, quantity: { $gt: 0 } });
+                if (stock) return res.status(409).json({ success: false, error: `Move ${stock} stocked item(s) before approving this warehouse deactivation` });
+                warehouse.isActive = false; await warehouse.save();
+            } else if (approval.requestType === 'employer_password_change') {
+                const user = await User.findOne({ _id: approval.targetId, company: approval.company, role: 'employer' }).select('+password');
+                if (!user || !approval.passwordHash) return res.status(409).json({ success: false, error: 'Employer password request is invalid' });
+                user.password = approval.passwordHash; user.passwordChangedAt = new Date(); await user.save();
+            } else if (approval.requestType === 'company_password_change') {
+                const company = await Company.findOne({ _id: approval.company }).select('+password');
+                if (!company || !approval.passwordHash) return res.status(409).json({ success: false, error: 'Company password request is invalid' });
+                company.password = approval.passwordHash; await company.save();
+            }
+        }
+        approval.status = decision === 'approve' ? 'approved' : 'rejected'; approval.decidedBy = req.platformAdmin._id; approval.decidedAt = new Date(); approval.decisionReason = String(req.body.reason || '').trim().slice(0, 1000); await approval.save();
+        await audit(req, { action: `PLATFORM_APPROVAL_${approval.status.toUpperCase()}`, targetType: approval.targetType, targetId: String(approval.targetId || approval.company), company: approval.company, reason: approval.decisionReason, metadata: { requestType: approval.requestType } });
+        res.json({ success: true, approval });
+    } catch (e) { next(e); }
 });
 router.get('/local-server-activations', platformPermission('company.status'), async (req, res, next) => {
     try { const filter = req.query.status ? { status: String(req.query.status) } : {}; const requests = await LocalServerActivation.find(filter).populate('company', 'name email').populate('requestedBy', 'firstName lastName email').populate('requestedBranches', 'name code').populate('allowedBranches', 'name code').sort({ createdAt: -1 }).limit(200).lean(); res.json({ success: true, requests }); } catch (e) { next(e); }

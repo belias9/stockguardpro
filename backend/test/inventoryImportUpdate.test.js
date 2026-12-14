@@ -1,7 +1,10 @@
+jest.mock('../models/Subscription', () => ({ findOne: jest.fn() }));
+
 const Inventory = require('../models/Inventory');
 const Warehouse = require('../models/Warehouse');
 const auditHelper = require('../utils/auditHelper');
 const { importItems } = require('../services/inventoryService');
+const Subscription = require('../models/Subscription');
 
 describe('inventory CSV import matching', () => {
     afterEach(() => jest.restoreAllMocks());
@@ -19,6 +22,7 @@ describe('inventory CSV import matching', () => {
         jest.spyOn(Inventory, 'findOne').mockResolvedValue(item);
         jest.spyOn(auditHelper, 'log').mockResolvedValue();
         const req = { user: { _id: 'employer-1', company: 'company-1', role: 'employer', firstName: 'A', lastName: 'B' } };
+        Subscription.findOne.mockReturnValue({ populate: () => ({ lean: async () => ({ status: 'active', plan: { name: 'Test', limits: { inventoryImportRows: 100 } } }) }) });
 
         const result = await importItems(req, { items: [{ itemCode: 'rice001', name: 'Premium rice', unitCost: 4.5, quantity: 35, warehouseId: 'warehouse-1' }] });
 

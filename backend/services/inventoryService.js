@@ -300,7 +300,11 @@ async function createItem(req, data) {
 
 async function importItems(req, data) {
     if (!Array.isArray(data.items) || !data.items.length) throw { status: 400, message: 'At least one inventory row is required' };
-    if (data.items.length > 1000) throw { status: 400, message: 'Import is limited to 1,000 rows at a time' };
+    const { getCompanyPlan } = require('./subscriptionFeatureService');
+    const subscription = await getCompanyPlan(req.user.company);
+    const configuredLimit = Number(subscription.plan.limits?.get ? subscription.plan.limits.get('inventoryImportRows') : subscription.plan.limits?.inventoryImportRows);
+    const importLimit = Math.min(3000, Math.max(1, Number.isFinite(configuredLimit) ? configuredLimit : 100));
+    if (data.items.length > importLimit) throw { status: 400, message: `Your ${subscription.plan.name} plan allows ${importLimit} inventory rows per import`, limit: importLimit, code: 'PLAN_IMPORT_LIMIT_REACHED' };
     const created = [], updated = [], pendingApprovals = [], errors = [];
     for (let index = 0; index < data.items.length; index += 1) {
         try {

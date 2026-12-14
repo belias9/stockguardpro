@@ -4,7 +4,7 @@ const Branch = require('../models/Branch');
 const User = require('../models/User');
 const Warehouse = require('../models/Warehouse');
 
-const PLAN_FEATURE_KEYS = ['ai', 'ai_general_manager', 'whatsapp', 'sync', 'inventoryMode', 'customerWhatsApp', 'multiCurrency'];
+const PLAN_FEATURE_KEYS = ['ai', 'ai_general_manager', 'whatsapp', 'sync', 'inventoryMode', 'customerWhatsApp', 'multiCurrency', 'local_server'];
 
 async function syncPlanFeaturesToCompanies(planId, features, aiServices) {
     const subscriptions = await Subscription.find({ plan: planId }).select('company').lean();

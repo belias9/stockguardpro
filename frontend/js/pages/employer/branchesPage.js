@@ -151,8 +151,8 @@ class BranchesPage {
         if (!b) return;
         ui.confirm('Deactivate Branch', `Deactivate "${b.name}"?`, async () => {
             try {
-                await branchesApi.deactivate(b._id);
-                ui.showToast('success', 'Deactivated', 'Branch deactivated');
+                const result = await branchesApi.deactivate(b._id);
+                ui.showToast('info', 'Approval requested', result.message || 'The Super Admin must approve this branch deactivation.');
                 this.load();
             } catch (err) {
                 ui.showToast('error', 'Error', err.message);

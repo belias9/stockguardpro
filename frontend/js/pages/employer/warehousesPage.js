@@ -150,8 +150,8 @@ class WarehousesPage {
         if (!w) return;
         ui.confirm('Deactivate Warehouse', `Deactivate "${w.name}"?`, async () => {
             try {
-                await warehousesApi.deactivate(w._id);
-                ui.showToast('success', 'Deactivated', 'Warehouse deactivated');
+                const result = await warehousesApi.deactivate(w._id);
+                ui.showToast('info', 'Approval requested', result.message || 'The Super Admin must approve this warehouse deactivation.');
                 this.load();
             } catch (err) {
                 ui.showToast('error', 'Error', err.message);

@@ -447,6 +447,16 @@ async function changePassword(req, currentPassword, newPassword) {
     if (currentPassword === newPassword) {
         throw { status: 400, message: 'New password must be different' };
     }
+    if (req.user.role === 'employer') {
+        const user = await User.findById(req.user._id).select('+password');
+        if (!user || !(await user.comparePassword(currentPassword))) throw { status: 401, message: 'Current password is incorrect' };
+        const PlatformApproval = require('../models/PlatformApproval');
+        const existing = await PlatformApproval.findOne({ company: user.company, requestType: 'employer_password_change', targetId: user._id, status: 'pending' });
+        if (existing) return { success: true, pendingApproval: true, message: 'Password change is already awaiting Super Admin approval.' };
+        await PlatformApproval.create({ company: user.company, requestedBy: user._id, requestType: 'employer_password_change', targetId: user._id, targetType: 'User', passwordHash: await bcrypt.hash(newPassword, 12) });
+        await auditHelper.log(req, { action: 'PASSWORD_CHANGE_REQUESTED', entityType: 'User', entityId: user._id, entityName: `${user.firstName} ${user.lastName}`, company: user.company, severity: 'warning' });
+        return { success: true, pendingApproval: true, message: 'Password change submitted for Super Admin approval.' };
+    }
     
     const user = await User.findById(req.user._id).select('+password');
     const matches = await user.comparePassword(currentPassword);

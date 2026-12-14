@@ -9,6 +9,7 @@ const warehouseService = require('../../services/warehouseService');
 const Company = require('../../models/company');
 const User = require('../../models/User');
 const ManagementApproval = require('../../models/ManagementApproval');
+const PlatformApproval = require('../../models/PlatformApproval');
 
 router.use(protect);
 const employerOrManager = async (req, res, next) => {
@@ -110,8 +111,13 @@ router.put('/:id/manager-assignment', async (req, res, next) => {
 
 router.delete('/:id', authorize('employer'), async (req, res, next) => {
     try {
-        const warehouse = await warehouseService.deactivateWarehouse(req, req.params.id);
-        res.json({ success: true, message: 'Warehouse deactivated', warehouse });
+        const Warehouse = require('../../models/Warehouse');
+        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isActive: true }).select('_id name branch');
+        if (!warehouse) return res.status(404).json({ success: false, error: 'Active warehouse not found' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'warehouse_deactivation', targetId: warehouse._id, status: 'pending' });
+        if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Warehouse deactivation is already awaiting Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'warehouse_deactivation', targetId: warehouse._id, targetType: 'Warehouse' });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Warehouse deactivation submitted for Super Admin approval.' });
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);

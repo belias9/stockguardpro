@@ -6,6 +6,7 @@ const router = express.Router();
 const { body, validationResult } = require('express-validator');
 const { protect, authorize } = require('../../middleware/auth');
 const branchService = require('../../services/branchService');
+const PlatformApproval = require('../../models/PlatformApproval');
 
 router.use(protect);
 const employerOrManager = (req, res, next) => req.user.role === 'employer' ? next() : res.status(403).json({ success: false, error: 'Branch administration is employer-only' });
@@ -75,8 +76,13 @@ router.put('/:id/manager-assignment', authorize('employer'), [body('managerId').
 // DELETE /api/branches/:id (soft delete)
 router.delete('/:id', authorize('employer'), async (req, res, next) => {
     try {
-        const branch = await branchService.deactivateBranch(req, req.params.id);
-        res.json({ success: true, message: 'Branch deactivated', branch });
+        const Branch = require('../../models/Branch');
+        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isActive: true }).select('_id name');
+        if (!branch) return res.status(404).json({ success: false, error: 'Active branch not found' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'branch_deactivation', targetId: branch._id, status: 'pending' });
+        if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Branch deactivation is already awaiting Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'branch_deactivation', targetId: branch._id, targetType: 'Branch' });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Branch deactivation submitted for Super Admin approval.' });
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);

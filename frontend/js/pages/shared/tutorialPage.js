@@ -138,7 +138,8 @@ class TutorialPage {
         const stepList = slide.steps.map((step, index) => `<li><span class="tutorial-step-number">${index + 1}</span><span>${utils.escapeHtml(step)}</span></li>`).join('');
         const options = this.roles.map(key => `<option value="${key}" ${key === this.roleKey ? 'selected' : ''}>${utils.escapeHtml(tutorialWorkflows[key].label)}</option>`).join('');
         const progress = ((this.slideIndex + 1) / workflow.slides.length) * 100;
-        const video = this.videos[this.roleKey] || (this.roleKey === 'co_employer' ? this.videos.employer : null);
+        const configuredVideo = this.videos[this.roleKey] || (this.roleKey === 'co_employer' ? this.videos.employer : null);
+        const video = configuredVideo && (configuredVideo.slideIndex === null || configuredVideo.slideIndex === undefined || Number(configuredVideo.slideIndex) === this.slideIndex) ? configuredVideo : null;
         const videoSrc = video?.videoUrl || video?.videoData;
         const videoType = video?.videoMimeType || (video?.videoData?.match(/^data:(video\/[^;]+)/i)?.[1]) || 'video/mp4';
         this.container.innerHTML = `
