@@ -14,7 +14,17 @@
     </div>
     <div class="form-group">
         <label for="reg-password">Password</label>
-        <input type="password" id="reg-password" required minlength="8">
+        <input type="password" id="reg-password" required minlength="8"
+       oninput="checkPasswordStrength(this.value)">
+
+        <div id="password-strength" style="margin-top: 6px; font-size: 13px;"></div>
+    </div>
+    <div class="form-group">
+        <label for="reg-confirm-password">Confirm Password</label>
+        <input type="password" id="reg-confirm-password" required minlength="8"
+       oninput="checkPasswordMatch()">
+
+        <div id="password-match-message" style="margin-top: 6px; font-size: 13px;"></div>
     </div>
     <div class="form-group">
         <label for="reg-address">Address</label>
