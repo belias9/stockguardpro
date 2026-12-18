@@ -37,15 +37,23 @@ class ArchivePage {
                 <div class="form-group"><label>Keep records active for (days)</label><input type="number" id="ar-active-days" min="1" value="${this.policy.activeOperationalDays}"><small>Older eligible records are copied to the archive after this many days. A category-specific retention rule may override it.</small></div>
                 <div class="form-group"><label>Run archive scan</label><select id="ar-schedule">${['daily','weekly','monthly'].map(x => `<option value="${x}" ${this.policy.schedule === x ? 'selected' : ''}>${x[0].toUpperCase()+x.slice(1)}</option>`).join('')}</select><small>The background job follows this schedule; scans also defer unsynchronized records.</small></div>
             </div><label class="mb-3"><input type="checkbox" id="ar-enabled" ${this.policy.archiveEnabled ? 'checked' : ''}> Enable automatic archive scans</label>
-            <button class="btn btn-primary" onclick="pageArchive.savePolicy()">Save retention settings</button>`;
+            <button type="button" class="btn btn-primary" id="save-retention-settings" onclick="pageArchive.savePolicy()">Save retention settings</button>`;
         } catch (error) { document.getElementById('archive-policy').innerHTML = ui.errorState(error.message); }
     }
 
     async savePolicy() {
+        const button = document.getElementById('save-retention-settings');
+        if (button) { button.disabled = true; button.dataset.originalText = button.textContent; button.textContent = 'Saving...'; }
         try {
-            await archiveApi.updatePolicy({ activeOperationalDays: Number(document.getElementById('ar-active-days').value), schedule: document.getElementById('ar-schedule').value, archiveEnabled: document.getElementById('ar-enabled').checked });
+            const activeOperationalDays = Number(document.getElementById('ar-active-days')?.value);
+            const schedule = document.getElementById('ar-schedule')?.value;
+            const archiveEnabled = Boolean(document.getElementById('ar-enabled')?.checked);
+            if (!Number.isInteger(activeOperationalDays) || activeOperationalDays < 1 || activeOperationalDays > 36500) throw new Error('Active retention days must be a whole number between 1 and 36500.');
+            if (!['daily', 'weekly', 'monthly'].includes(schedule)) throw new Error('Choose a valid archive schedule.');
+            await archiveApi.updatePolicy({ activeOperationalDays, schedule, archiveEnabled });
             ui.showToast('success', 'Saved', 'Retention settings updated'); await this.loadPolicy();
         } catch (error) { ui.showToast('error', 'Could not save settings', error.message); }
+        finally { if (button) { button.disabled = false; button.textContent = button.dataset.originalText || 'Save retention settings'; } }
     }
 
     async search(page = 1) {

@@ -255,6 +255,12 @@ class SettingsPage {
             </div>
         `;  
         this.setupSettingsTabs(container);
+        if (!this.subscription?.plan?.features?.includes('local_server')) {
+            const notice = document.createElement('div');
+            notice.className = 'card mb-4';
+            notice.innerHTML = `<div class="card-header"><h3><i class="fas fa-server"></i> Local Server Activation</h3></div><div class="card-body"><p class="text-secondary">Local server activation is not enabled on your current plan.</p><p class="text-muted">Ask the Super Admin to add the <code>local_server</code> feature to your company plan. Once enabled, the activation request form will appear here.</p></div>`;
+            container.prepend(notice);
+        }
         this.updateDeductionLabels();
         this.loadDeviceStatus();
     }
@@ -266,7 +272,7 @@ class SettingsPage {
             if (/manager administration|manager end-of-day report access|manager report access/.test(value)) return 'permissions';
             if (/attendance|attendance device|clock-in|clock-out|deduction/.test(value)) return 'attendance';
             if (/whatsapp|local server|integration/.test(value)) return 'integrations';
-            if (/category|unit|currency|receipt template/.test(value)) return 'operations';
+            if (/category|custom field|unit|currency|receipt template/.test(value)) return 'operations';
             if (/company information|company branding|company login/.test(value)) return 'company';
             return 'company';
         };

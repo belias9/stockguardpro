@@ -123,7 +123,10 @@ class TutorialPage {
 
     async render(container) {
         this.container = container;
-        try { const result = await api.get('/platform/tutorial-videos'); this.videos = Object.fromEntries((result.videos || []).map(video => [video.role, video])); } catch (error) { this.videos = {}; console.warn('Workflow tutorial videos could not be loaded:', error.message); }
+        try {
+            const result = await api.get('/platform/tutorial-videos');
+            this.videos = (result.videos || []).reduce((groups, video) => { (groups[video.role] ||= []).push(video); return groups; }, {});
+        } catch (error) { this.videos = {}; console.warn('Workflow tutorial videos could not be loaded:', error.message); }
         const roles = this.availableRoles();
         if (!roles.includes(this.roleKey)) this.roleKey = roles[0] || 'employee';
         this.slideIndex = 0;
@@ -138,8 +141,13 @@ class TutorialPage {
         const stepList = slide.steps.map((step, index) => `<li><span class="tutorial-step-number">${index + 1}</span><span>${utils.escapeHtml(step)}</span></li>`).join('');
         const options = this.roles.map(key => `<option value="${key}" ${key === this.roleKey ? 'selected' : ''}>${utils.escapeHtml(tutorialWorkflows[key].label)}</option>`).join('');
         const progress = ((this.slideIndex + 1) / workflow.slides.length) * 100;
-        const configuredVideo = this.videos[this.roleKey] || (this.roleKey === 'co_employer' ? this.videos.employer : null);
-        const video = configuredVideo && (configuredVideo.slideIndex === null || configuredVideo.slideIndex === undefined || Number(configuredVideo.slideIndex) === this.slideIndex) ? configuredVideo : null;
+        const configuredVideos = this.videos[this.roleKey] || (this.roleKey === 'co_employer' ? this.videos.employer : []) || [];
+        const slideText = `${slide.title} ${slide.action} ${slide.steps.join(' ')}`.toLowerCase();
+        const video = configuredVideos
+            .filter(candidate => candidate.slideIndex === null || candidate.slideIndex === undefined || Number(candidate.slideIndex) === this.slideIndex)
+            .filter(candidate => !candidate.page || candidate.page === slide.page)
+            .filter(candidate => !candidate.taskKey || slideText.includes(String(candidate.taskKey).toLowerCase()))
+            .sort((a, b) => Number(Boolean(b.taskKey)) + Number(Boolean(b.page)) - Number(Boolean(a.taskKey)) - Number(Boolean(a.page)))[0] || null;
         const videoSrc = video?.videoUrl || video?.videoData;
         const videoType = video?.videoMimeType || (video?.videoData?.match(/^data:(video\/[^;]+)/i)?.[1]) || 'video/mp4';
         this.container.innerHTML = `

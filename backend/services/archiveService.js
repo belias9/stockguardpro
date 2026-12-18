@@ -209,8 +209,9 @@ async function updatePolicy(req, data) {
     if (update.schedule !== undefined && !['daily', 'weekly', 'monthly'].includes(update.schedule)) {
         throw Object.assign(new Error('schedule must be daily, weekly, or monthly'), { status: 400 });
     }
-    if (update.archiveEnabled !== undefined && typeof update.archiveEnabled !== 'boolean') {
-        throw Object.assign(new Error('archiveEnabled must be a boolean'), { status: 400 });
+    if (update.archiveEnabled !== undefined) {
+        if (typeof update.archiveEnabled === 'string' && ['true', 'false'].includes(update.archiveEnabled.toLowerCase())) update.archiveEnabled = update.archiveEnabled.toLowerCase() === 'true';
+        if (typeof update.archiveEnabled !== 'boolean') throw Object.assign(new Error('archiveEnabled must be a boolean'), { status: 400 });
     }
     if (update.categoryDays !== undefined) {
         if (!update.categoryDays || typeof update.categoryDays !== 'object' || Array.isArray(update.categoryDays)) {
