@@ -168,14 +168,37 @@ router.post('/approvals/:id/decision', platformRole('super_admin'), async (req, 
     } catch (e) { next(e); }
 });
 router.get('/local-server-activations', platformPermission('company.status'), async (req, res, next) => {
-    try { const filter = req.query.status ? { status: String(req.query.status) } : {}; const requests = await LocalServerActivation.find(filter).populate('company', 'name email').populate('requestedBy', 'firstName lastName email').populate('requestedBranches', 'name code').populate('allowedBranches', 'name code').sort({ createdAt: -1 }).limit(200).lean(); res.json({ success: true, requests }); } catch (e) { next(e); }
+    try {
+        const filter = req.query.status ? { status: String(req.query.status) } : {};
+        const requests = await LocalServerActivation.find(filter).populate('company', 'name email').populate('requestedBy', 'firstName lastName email').populate('requestedBranches', 'name code').populate('allowedBranches', 'name code').sort({ createdAt: -1 }).limit(200).lean();
+        const LocalServerDevice = require('../models/LocalServerDevice');
+        const since = new Date(Date.now() - 86400000);
+        const enriched = await Promise.all(requests.map(async request => ({ ...request, connectedDevices: await LocalServerDevice.countDocuments({ activation: request._id, blocked: false, lastSeenAt: { $gte: since } }) })));
+        res.json({ success: true, requests: enriched });
+    } catch (e) { next(e); }
+});
+router.get('/local-server-activations/:id/devices', platformPermission('company.status'), async (req, res, next) => {
+    try {
+        const LocalServerDevice = require('../models/LocalServerDevice');
+        const devices = await LocalServerDevice.find({ activation: req.params.id }).populate('lastUser', 'firstName lastName email').sort({ lastSeenAt: -1 }).lean();
+        res.json({ success: true, devices });
+    } catch (e) { next(e); }
+});
+router.post('/local-server-activations/:id/devices/:deviceId/block', platformPermission('company.status'), async (req, res, next) => {
+    try {
+        if (req.platformAdmin.role !== 'super_admin') return res.status(403).json({ success: false, error: 'Only the Super Admin can block a local-server device' });
+        const LocalServerDevice = require('../models/LocalServerDevice');
+        const device = await LocalServerDevice.findOneAndUpdate({ activation: req.params.id, deviceId: req.params.deviceId }, { $set: { blocked: true } }, { new: true });
+        if (!device) return res.status(404).json({ success: false, error: 'Local-server device not found' });
+        res.json({ success: true, device });
+    } catch (e) { next(e); }
 });
 router.post('/local-server-activations/:id/approve', platformPermission('company.status'), async (req, res, next) => {
     try {
         if (req.platformAdmin.role !== 'super_admin') return res.status(403).json({ success: false, error: 'Only the Super Admin can issue local-server activation tokens' });
-        const result = await localServerActivationService.issueActivation({ activationId: req.params.id, platformAdmin: req.platformAdmin._id, serverId: req.body.serverId, branchIds: req.body.branchIds, expiresInDays: req.body.expiresInDays });
+        const result = await localServerActivationService.issueActivation({ activationId: req.params.id, platformAdmin: req.platformAdmin._id, serverId: req.body.serverId, branchIds: req.body.branchIds, expiresInDays: req.body.expiresInDays, maxDevices: req.body.maxDevices });
         await audit(req, { action: 'LOCAL_SERVER_ACTIVATION_ISSUED', targetType: 'local_server', targetId: String(result.activation._id), company: result.activation.company, metadata: { serverId: result.activation.serverId, allowedBranches: result.activation.allowedBranches, expiresAt: result.activation.expiresAt } });
-        res.json({ success: true, activation: { id: result.activation._id, company: result.activation.company, serverId: result.activation.serverId, allowedBranches: result.activation.allowedBranches, expiresAt: result.activation.expiresAt }, token: result.token });
+        res.json({ success: true, activation: { id: result.activation._id, company: result.activation.company, serverId: result.activation.serverId, allowedBranches: result.activation.allowedBranches, expiresAt: result.activation.expiresAt, maxDevices: result.activation.maxDevices }, token: result.token });
     } catch (e) { if (e.status) return res.status(e.status).json({ success: false, error: e.message }); next(e); }
 });
 router.post('/local-server-activations/:id/revoke', platformPermission('company.status'), async (req, res, next) => {

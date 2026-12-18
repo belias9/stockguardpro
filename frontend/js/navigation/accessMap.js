@@ -16,7 +16,7 @@
             if (auth.user.isPrimaryEmployer !== false) return true;
             const scopes = auth.user.employerPermissions || [];
             const required = {
-                dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', 'manager-approvals': 'operations', sales: 'operations', cashier: 'operations', 'stock-ops': 'inventory', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', leave: 'workforce', salary: 'workforce', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', support: 'communications', customers: 'analytics', suppliers: 'accounting', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
+            dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', 'manager-approvals': 'operations', sales: 'operations', cashier: 'operations', 'cashier-log': 'operations', 'stock-log': 'inventory', 'stock-ops': 'inventory', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', leave: 'workforce', salary: 'workforce', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', support: 'communications', customers: 'analytics', suppliers: 'accounting', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
             };
             return scopes.includes(required[page]);
         }
@@ -36,6 +36,8 @@
             // Stock
             'stock-ops': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
             'inventory': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
+            'stock-log': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager'),
+            'counting': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || fn.includes('sales'),
             'low-stock': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager'),
             'adjust': fn.includes('stock'),
 
@@ -46,6 +48,7 @@
 
             // Cashier
             'cashier': fn.includes('cashier') || fn.includes('manager'),
+            'cashier-log': fn.includes('cashier') || fn.includes('manager'),
 
             // Sales
             'sales': fn.includes('sales') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='receipts.create'),

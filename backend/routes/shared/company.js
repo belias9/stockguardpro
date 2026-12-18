@@ -53,6 +53,22 @@ router.post('/local-server-activation/request', async (req, res, next) => {
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.get('/local-server-activation', async (req, res, next) => {
+    try {
+        const LocalServerActivation = require('../../models/LocalServerActivation');
+        const requests = await LocalServerActivation.find({ company: req.user.company })
+            .populate('requestedBranches', 'name code')
+            .populate('allowedBranches', 'name code')
+            .select('-tokenHash')
+            .sort({ createdAt: -1 })
+            .limit(20)
+            .lean();
+        const LocalServerDevice = require('../../models/LocalServerDevice');
+        const withCounts = await Promise.all(requests.map(async request => ({ ...request, connectedDevices: await LocalServerDevice.countDocuments({ activation: request._id, blocked: false, lastSeenAt: { $gte: new Date(Date.now() - 86400000) } }) })));
+        res.json({ success: true, requests: withCounts });
+    } catch (err) { next(err); }
+});
+
 router.post('/password-change-request', async (req, res, next) => {
     try {
         const currentPassword = String(req.body.currentPassword || '');

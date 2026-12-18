@@ -21,7 +21,7 @@ async function requestActivation({ company, requestedBy, serverName, serverId, b
     return LocalServerActivation.create({ company, requestedBy, serverName: String(serverName).trim(), serverId: String(serverId || '').trim(), requestedBranches: valid.map(row => row._id) });
 }
 
-async function issueActivation({ activationId, platformAdmin, serverId, branchIds, expiresInDays = 365 }) {
+async function issueActivation({ activationId, platformAdmin, serverId, branchIds, expiresInDays = 365, maxDevices = 10 }) {
     const activation = await LocalServerActivation.findById(activationId);
     if (!activation) throw Object.assign(new Error('Local-server activation request not found'), { status: 404 });
     const company = await Company.findById(activation.company).select('isActive name');
@@ -37,6 +37,7 @@ async function issueActivation({ activationId, platformAdmin, serverId, branchId
     activation.serverId = String(serverId || activation.serverId || '').trim();
     if (!activation.serverId) throw Object.assign(new Error('A registered server ID is required'), { status: 400 });
     activation.allowedBranches = valid.map(row => row._id);
+    activation.maxDevices = Math.min(10000, Math.max(1, Number(maxDevices) || 10));
     activation.tokenHash = await bcrypt.hash(token, 12);
     activation.tokenPrefix = token.slice(0, 18);
     activation.status = 'active'; activation.issuedBy = platformAdmin; activation.issuedAt = new Date();
@@ -54,6 +55,8 @@ async function validateLocalServer() {
     if (!activation || !activation.expiresAt || activation.expiresAt <= new Date() || !(await bcrypt.compare(token, activation.tokenHash))) throw new Error('Local-server activation is invalid, expired, revoked or bound to another company/server');
     activation.lastValidatedAt = new Date(); await activation.save();
     process.env.LOCAL_ALLOWED_BRANCH_IDS = activation.allowedBranches.map(String).join(',');
+    process.env.LOCAL_ACTIVATION_ID = String(activation._id);
+    process.env.LOCAL_MAX_DEVICES = String(activation.maxDevices || 10);
     return activation;
 }
 

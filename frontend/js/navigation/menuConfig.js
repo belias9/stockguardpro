@@ -17,6 +17,8 @@
             { page: 'withdrawals', icon: 'fa-dolly', label: 'Withdrawals' },
             { page: 'manager-approvals', icon: 'fa-check-circle', label: 'Approvals' },
             { page: 'receipts', icon: 'fa-receipt', label: 'Receipts' },
+            { page: 'cashier-log', icon: 'fa-book', label: 'Cashier Log' },
+            { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },
             { page: 'low-stock', icon: 'fa-exclamation-triangle', label: 'Low Stock' }
         ]},
         { label: 'Finance', items: [
@@ -60,6 +62,8 @@
             stock: [
                 { label: 'Stock', items: [
                     { page: 'stock-ops', icon: 'fa-boxes', label: 'Enter & Stock Operations' },
+                    { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },
+                    { page: 'counting', icon: 'fa-calculator', label: 'Stock Counting' },
                     { page: 'withdrawals', icon: 'fa-truck', label: 'Outing & Transfers' }
                 ]}
             ],
@@ -67,6 +71,8 @@
                 { label: 'Main Stock', items: [
                     { page: 'stock-ops', icon: 'fa-boxes', label: 'Enter & Stock Operations' },
                     { page: 'inventory', icon: 'fa-boxes', label: 'Inventory' },
+                    { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },
+                    { page: 'counting', icon: 'fa-calculator', label: 'Stock Counting' },
                     { page: 'withdrawals', icon: 'fa-truck', label: 'Outing & Transfers' }
                 ]}
             ],
@@ -76,6 +82,9 @@
                     { page: 'inventory', icon: 'fa-boxes', label: 'Branch Inventory' },
                     { page: 'receipts', icon: 'fa-receipt', label: 'Branch Receipts' },
                     { page: 'cashier', icon: 'fa-money-bill', label: 'Confirm Payments' },
+                    { page: 'cashier-log', icon: 'fa-book', label: 'Cashier Log' },
+                    { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },
+                    { page: 'counting', icon: 'fa-calculator', label: 'Stock Counting' },
                     { page: 'inventory-mode', icon: 'fa-clipboard-check', label: 'Inventory Mode' },
                     { page: 'end-of-day', icon: 'fa-calendar-day', label: 'Branch End-of-Day Report' },
                     { page: 'warehouses', icon: 'fa-warehouse', label: 'Warehouses' },
@@ -88,6 +97,7 @@
             cashier: [
                 { label: 'Cashier', items: [
                     { page: 'cashier', icon: 'fa-money-bill', label: 'Payments' },
+                    { page: 'cashier-log', icon: 'fa-book', label: 'Cashier Log' },
                     { page: 'accounting', icon: 'fa-book', label: 'Customer Credit & Branch Expenses' },
                     { page: 'customers', icon: 'fa-user-friends', label: 'Branch Customers' }
                 ]}
@@ -95,6 +105,7 @@
             sales: [
                 { label: 'Sales', items: [
                     { page: 'sales', icon: 'fa-receipt', label: 'My Sales' },
+                    { page: 'counting', icon: 'fa-calculator', label: 'Stock Counting' },
                     { page: 'withdrawals', icon: 'fa-dolly', label: 'Request Store Transfer' },
                     { page: 'customers', icon: 'fa-user-friends', label: 'Branch Customers' }
                 ]}

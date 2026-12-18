@@ -9,7 +9,7 @@ class InventoryPage {
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-boxes"></i> Inventory</h3>
-                    ${this.canOperateStock() ? '<div class="flex gap-2"><button class="btn btn-secondary" onclick="pageInventory.showImport()"><i class="fas fa-file-import"></i> Import CSV</button><button class="btn btn-primary" onclick="pageInventory.showCreate()"><i class="fas fa-plus"></i> Add Item</button></div>' : ''}
+                    <div class="flex gap-2">${this.canOperateStock() ? '<button class="btn btn-secondary" onclick="pageInventory.showImport()"><i class="fas fa-file-import"></i> Import CSV</button><button class="btn btn-primary" onclick="pageInventory.showCreate()"><i class="fas fa-plus"></i> Add Item</button>' : ''}<button class="btn btn-secondary" onclick="pageInventory.exportStock('csv')"><i class="fas fa-file-excel"></i> Export Excel</button><button class="btn btn-secondary" onclick="pageInventory.exportStock('pdf')"><i class="fas fa-file-pdf"></i> Export PDF</button></div>
                 </div>
                 <div class="card-body">
                     ${this.canOperateStock() ? '' : '<p class="text-secondary">Stock Personnel can browse inventory. Main Stock Personnel, designated by the Employer, can add items and change quantities.</p>'}
@@ -40,6 +40,15 @@ class InventoryPage {
             this.items = res.items || []; this.grouped = !!res.grouped;
             this.renderTable();
         } catch (err) { document.getElementById('inv-table').innerHTML = ui.errorState(err.message); }
+    }
+
+    async exportStock(format) {
+        try {
+            const headers = { Authorization: `Bearer ${auth.token}` }; if (auth.selectedBranch) headers['X-Branch-Id'] = auth.selectedBranch.id;
+            const response = await fetch(`${CONFIG.API_BASE_URL}/inventory/export.${format}?${qs(this.filter)}`, { headers, credentials: 'include' });
+            if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Export failed'); }
+            const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `stockguardpro-inventory.${format === 'csv' ? 'csv' : 'pdf'}`; link.click(); URL.revokeObjectURL(url);
+        } catch (err) { ui.showToast('error', 'Export failed', err.message); }
     }
 
     search(q) {

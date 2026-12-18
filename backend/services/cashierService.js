@@ -262,6 +262,33 @@ async function listSessions(req) {
     };
 }
 
+async function getLog(req) {
+    const { date, cashierId } = req.query;
+    const query = { company: req.user.company };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    else if (req.branch) query.branch = req.branch;
+    if (date) {
+        const d = new Date(date); d.setHours(0, 0, 0, 0);
+        query.date = d;
+    }
+    if (cashierId && (req.user.role === 'employer' || req.user.activeRoles?.includes('manager'))) query.cashier = cashierId;
+    if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) query.cashier = req.user._id;
+    const sessions = await CashierSession.find(query).sort({ date: -1, openedAt: -1 }).limit(100).lean();
+    const viewerRole = req.user.role === 'employer' || req.user.activeRoles?.includes('manager') ? 'employer' : 'cashier';
+    const rows = sessions.flatMap(session => (session.transactions || []).map(transaction => ({
+        date: session.date, cashier: session.cashierName, branch: session.branch,
+        receiptId: transaction.receiptId, amount: transaction.amount,
+        paymentMethod: transaction.paymentMethod, disputed: transaction.disputed,
+        confirmedAt: transaction.confirmedAt, sessionStatus: session.status,
+        handoverStatus: session.handoverStatus,
+        ...(viewerRole === 'employer' ? { cost: transaction.cost, profit: transaction.profit } : {})
+    })));
+    return { sessions: sessions.map(session => {
+        const model = new CashierSession(session);
+        return model.toPublicJSON(viewerRole);
+    }), rows };
+}
+
 // Confirm physical cash/payment handover after the cashier has closed the session.
 async function confirmHandover(req, sessionId, receivedAmount, notes) {
     if (receivedAmount === undefined || receivedAmount === null || Number.isNaN(Number(receivedAmount)) || Number(receivedAmount) < 0) {
@@ -307,5 +334,6 @@ module.exports = {
     getDailyReport,
     closeSession,
     listSessions,
+    getLog,
     confirmHandover
 };

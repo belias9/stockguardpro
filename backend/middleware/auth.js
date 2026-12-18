@@ -78,6 +78,19 @@ const protect = async (req, res, next) => {
             const allowedBranches = String(process.env.LOCAL_ALLOWED_BRANCH_IDS || '').split(',').map(value => value.trim()).filter(Boolean);
             if (!localCompany || String(user.company) !== localCompany) return res.status(403).json({ success: false, error: 'This local server is not authorized for the company' });
             if (req.branch && allowedBranches.length && !allowedBranches.includes(String(req.branch))) return res.status(403).json({ success: false, error: 'This branch is not authorized on the local server' });
+            const localDeviceId = String(req.headers['x-device-id'] || '').trim();
+            if (!localDeviceId) return res.status(400).json({ success: false, error: 'Local server device ID is required' });
+            const LocalServerDevice = require('../models/LocalServerDevice');
+            const activationId = process.env.LOCAL_ACTIVATION_ID;
+            const existingDevice = await LocalServerDevice.findOne({ activation: activationId, deviceId: localDeviceId });
+            if (existingDevice?.blocked) return res.status(403).json({ success: false, error: 'This device has been blocked on the local server' });
+            if (!existingDevice) {
+                const since = new Date(Date.now() - 86400000);
+                const connected = await LocalServerDevice.countDocuments({ activation: activationId, blocked: false, lastSeenAt: { $gte: since } });
+                const maxDevices = Math.max(1, Number(process.env.LOCAL_MAX_DEVICES || 10));
+                if (connected >= maxDevices) return res.status(429).json({ success: false, error: `Local server device limit reached (${maxDevices})`, code: 'LOCAL_DEVICE_LIMIT_REACHED' });
+            }
+            await LocalServerDevice.findOneAndUpdate({ activation: activationId, deviceId: localDeviceId }, { $set: { company: user.company, lastSeenAt: new Date(), lastSeenIp: req.ip, userAgent: String(req.headers['user-agent'] || '').slice(0, 500), lastUser: user._id }, $setOnInsert: { activation: activationId } }, { upsert: true, new: true });
         }
 
         // Enforce platform subscription access centrally for mutating company

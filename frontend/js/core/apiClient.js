@@ -13,10 +13,13 @@ class ApiClient {
         const method = (options.method || 'GET').toUpperCase();
         const url = `${this.baseURL}${endpoint}`;
 
+        const localDeviceId = localStorage.getItem('sgp_local_device_id') || (window.crypto?.randomUUID ? window.crypto.randomUUID() : `device-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        localStorage.setItem('sgp_local_device_id', localDeviceId);
         const headers = {
             'Content-Type': 'application/json',
             ...(auth.token ? { 'Authorization': `Bearer ${auth.token}` } : {}),
             ...(auth.selectedBranch ? { 'X-Branch-Id': auth.selectedBranch.id } : {}),
+            'X-Device-ID': localDeviceId,
             ...options.headers
         };
 

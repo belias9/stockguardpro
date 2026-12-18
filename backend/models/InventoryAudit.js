@@ -19,6 +19,7 @@ const inventoryAuditSchema = new mongoose.Schema({
     // ============ Started by ============
     startedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     startedByName: { type: String, required: true },
+    startedByRole: { type: String, enum: ['employer', 'manager'], default: 'manager' },
     startedAt: { type: Date, default: Date.now },
 
     // ============ Status ============
@@ -169,13 +170,16 @@ inventoryAuditSchema.methods.toPublicJSON = function (viewerRole = 'stock') {
         createdAt: this.createdAt
     };
 
-    // Only employer and manager see actual counts
-    if (['employer', 'manager'].includes(viewerRole)) {
+    // A manager may see active audit quantities only when a manager started
+    // the audit. Employer-started audits remain blind to managers.
+    const canSeeCounts = viewerRole === 'employer' || (viewerRole === 'manager' && this.startedByRole !== 'employer');
+    if (canSeeCounts) {
         base.items = this.items;
         base.zeroStockSales = this.zeroStockSales;
     } else {
         // Stock user sees items but no actual count or surplus
         base.items = this.items.map(i => ({
+            inventoryItem: i.inventoryItem,
             itemCode: i.itemCode,
             itemName: i.itemName,
             unit: i.unit,

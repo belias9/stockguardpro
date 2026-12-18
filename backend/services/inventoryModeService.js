@@ -54,6 +54,7 @@ async function startAudit(req, data) {
         warehouse: warehouseId,
         startedBy: req.user._id,
         startedByName: `${req.user.firstName} ${req.user.lastName}`,
+        startedByRole: req.user.role === 'employer' ? 'employer' : 'manager',
         items: items.map(inv => ({
             inventoryItem: inv._id,
             itemCode: inv.itemCode,
@@ -71,7 +72,7 @@ async function startAudit(req, data) {
     // Set blurry flag on all items
     await Inventory.updateMany(
         { warehouse: warehouseId, isActive: true },
-        { isBlurry: true }
+        { isBlurry: true, inventoryModeStartedByRole: req.user.role === 'employer' ? 'employer' : 'manager' }
     );
 
     await auditHelper.log(req, {
@@ -114,7 +115,7 @@ async function recordCount(req, auditId, data) {
     // Stock assistants may count only warehouses assigned to their account.
     // Main stock, managers, sales staff and employers retain their branch scope.
     if (req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('manager')) {
-        const assigned = (req.user.warehouseIds || []).map(id => String(id));
+        const assigned = (req.user.assignedWarehouses || []).map(id => String(id));
         if (!assigned.includes(String(audit.warehouse))) throw { status: 403, message: 'This warehouse is not assigned to you' };
     }
 
@@ -127,7 +128,7 @@ async function recordCount(req, auditId, data) {
     await audit.save();
 
     // Stock user sees count recorded but not actual
-    return audit.toPublicJSON(req.user.role === 'employer' ? 'employer' : 'stock');
+    return audit.toPublicJSON(req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : 'stock'));
 }
 
 // ============================================================
@@ -144,10 +145,11 @@ async function getAudit(req, id) {
     if (req.user.role !== 'employer' && audit.branch.toString() !== req.user.branch.toString()) {
         throw { status: 403, message: 'Not authorized' };
     }
+    if (req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('main_stock') && !req.user.activeRoles?.includes('manager') && !(req.user.assignedWarehouses || []).some(id => String(id) === String(audit.warehouse))) {
+        throw { status: 403, message: 'This warehouse is not assigned to you' };
+    }
 
-    const viewerRole = req.user.role === 'employer' || req.user.activeRoles?.includes('manager')
-        ? 'employer'
-        : 'stock';
+    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : 'stock');
 
     return audit.toPublicJSON(viewerRole);
 }
@@ -162,6 +164,9 @@ async function listAudits(req) {
     const query = { company: req.user.company };
     if (req.user.role !== 'employer') query.branch = req.user.branch;
     else if (req.branch) query.branch = req.branch;
+    if (req.user.role !== 'employer' && req.user.activeRoles?.includes('stock') && !req.user.isMainStock && !req.user.activeRoles?.includes('main_stock') && !req.user.activeRoles?.includes('manager')) {
+        query.warehouse = { $in: req.user.assignedWarehouses || [] };
+    }
     if (status) query.status = status;
 
     const audits = await InventoryAudit.find(query)
@@ -173,9 +178,7 @@ async function listAudits(req) {
 
     const total = await InventoryAudit.countDocuments(query);
 
-    const viewerRole = req.user.role === 'employer' || req.user.activeRoles?.includes('manager')
-        ? 'employer'
-        : 'stock';
+    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : 'stock');
 
     return {
         audits: audits.map(a => a.toPublicJSON(viewerRole)),
@@ -233,7 +236,7 @@ async function completeAudit(req, id) {
     // Clear blurry flag
     await Inventory.updateMany(
         { warehouse: audit.warehouse, isActive: true },
-        { isBlurry: false }
+        { isBlurry: false, inventoryModeStartedByRole: null }
     );
 
     audit.complete(req.user);
@@ -268,7 +271,7 @@ async function cancelAudit(req, id) {
     // Clear blurry flag
     await Inventory.updateMany(
         { warehouse: audit.warehouse, isActive: true },
-        { isBlurry: false }
+        { isBlurry: false, inventoryModeStartedByRole: null }
     );
 
     audit.cancel();

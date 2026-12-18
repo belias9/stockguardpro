@@ -89,7 +89,7 @@ async function listInventory(req) {
 
     const viewerRole = getViewerRole(req.user);
 
-    const shouldGroup = !warehouseId && !storeId && req.query.forSale !== 'true';
+    const shouldGroup = !warehouseId && !storeId && req.query.forSale !== 'true' && req.query.export !== 'true';
     const itemQuery = Inventory.find(query)
         .populate('warehouse', 'name code branch isCentral servedBranches')
         .populate('store', 'name code')
@@ -148,6 +148,10 @@ async function getLowStock(req) {
         .sort({ quantity: 1 });
 
     return { items: items.map(i => i.toPublicJSON(viewerRole)), count: items.length };
+}
+
+async function exportInventory(req) {
+    return (await listInventory({ ...req, query: { ...req.query, page: 1, limit: 3000, export: 'true' } })).items || [];
 }
 
 // ============================================================
@@ -569,4 +573,4 @@ async function deactivateItem(req, id) {
     return { message: 'Item deactivated' };
 }
 
-module.exports = { listInventory, getLowStock, getItem, getTransferDetails, createItem, importItems, updateItem, setSellingPrice, adjustStock, deactivateItem, getViewerRole };
+module.exports = { listInventory, exportInventory, getLowStock, getItem, getTransferDetails, createItem, importItems, updateItem, setSellingPrice, adjustStock, deactivateItem, getViewerRole };

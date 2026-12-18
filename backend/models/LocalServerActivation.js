@@ -13,6 +13,7 @@ const schema = new mongoose.Schema({
     issuedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'PlatformAdmin', default: null },
     issuedAt: { type: Date, default: null },
     expiresAt: { type: Date, default: null },
+    maxDevices: { type: Number, min: 1, max: 10000, default: 10 },
     lastValidatedAt: { type: Date, default: null },
     revokedAt: { type: Date, default: null },
     revokedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'PlatformAdmin', default: null },

@@ -33,6 +33,55 @@ router.get('/low-stock', authorizeTask('inventory.adjust', 'stock', 'manager', '
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+// GET /api/inventory/stock-log — append-only warehouse movement history
+router.get('/stock-log', authorizeFunction('stock', 'manager'), async (req, res, next) => {
+    try {
+        const Inventory = require('../../../models/Inventory');
+        const match = { company: req.user.company, locationType: 'warehouse' };
+        if (req.user.role !== 'employer') match.branch = req.user.branch;
+        else if (req.branch) match.branch = req.branch;
+        if (req.user.role !== 'employer' && (req.user.activeRoles?.includes('stock') || req.user.activeRoles?.includes('main_stock'))) {
+            match.warehouse = { $in: req.user.assignedWarehouses || [] };
+        }
+        if (req.query.warehouseId) match.warehouse = req.query.warehouseId;
+        const pipeline = [{ $match: match }, { $unwind: '$movements' }];
+        if (req.query.date) {
+            const start = new Date(req.query.date); start.setHours(0, 0, 0, 0);
+            const end = new Date(start); end.setDate(end.getDate() + 1);
+            pipeline.push({ $match: { 'movements.timestamp': { $gte: start, $lt: end } } });
+        }
+        pipeline.push({ $lookup: { from: 'warehouses', localField: 'warehouse', foreignField: '_id', as: 'warehouseInfo' } }, { $unwind: { path: '$warehouseInfo', preserveNullAndEmptyArrays: true } }, { $sort: { 'movements.timestamp': -1 } }, { $limit: 1000 }, { $project: { _id: 0, itemCode: 1, itemName: '$name', unit: 1, branch: 1, warehouse: 1, warehouseName: '$warehouseInfo.name', movement: '$movements' } });
+        let rows = await Inventory.aggregate(pipeline);
+        if (req.user.role !== 'employer' && req.user.activeRoles?.includes('manager')) {
+            const InventoryAudit = require('../../../models/InventoryAudit');
+            const activeEmployerAudits = await InventoryAudit.find({ company: req.user.company, status: 'in_progress', startedByRole: 'employer', ...(req.user.branch ? { branch: req.user.branch } : {}) }).select('warehouse').lean();
+            const blurredWarehouses = new Set(activeEmployerAudits.map(audit => String(audit.warehouse)));
+            rows = rows.map(row => blurredWarehouses.has(String(row.warehouse)) ? { ...row, movement: { ...row.movement, quantity: null, previousQuantity: null, newQuantity: null } } : row);
+        }
+        res.json({ success: true, rows });
+    } catch (err) { next(err); }
+});
+
+router.get('/export.:format', authorizeFunction('stock', 'manager'), async (req, res, next) => {
+    try {
+        if (!['csv', 'pdf'].includes(req.params.format)) return res.status(400).json({ success: false, error: 'Export format must be csv or pdf' });
+        const items = await inventoryService.exportInventory(req);
+        const rows = items.map(item => ({ code: item.itemCode || '', name: item.name || '', category: item.category || '', unit: item.unit || '', quantity: item.quantity ?? 0, cost: item.unitCost ?? '', selling: item.sellingPrice ?? '', location: item.locationType === 'store' ? `Store: ${item.store?.name || ''}` : `Warehouse: ${item.warehouse?.name || ''}`, branch: item.branch?.name || '' }));
+        if (req.params.format === 'csv') {
+            const escape = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
+            const csv = [['Code', 'Name', 'Category', 'Unit', 'Quantity', 'Cost', 'Selling price', 'Location', 'Branch'], ...rows.map(row => Object.values(row))].map(row => row.map(escape).join(',')).join('\r\n');
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-inventory.csv"'); return res.send(csv);
+        }
+        const PDFDocument = require('pdfkit');
+        const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
+        res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-inventory.pdf"'); doc.pipe(res);
+        doc.fontSize(16).text('StockGuardPro — Current Inventory', { align: 'center' }).moveDown();
+        doc.fontSize(8).text(`Generated: ${new Date().toLocaleString()}`).moveDown();
+        rows.forEach(row => doc.text(`${row.code} | ${row.name} | ${row.category} | ${row.quantity} ${row.unit} | Cost: ${row.cost} | Sale: ${row.selling} | ${row.location} | ${row.branch}`));
+        doc.end();
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.get('/:id/transfer-details', authorizeTask('inventory.adjust', 'stock', 'manager', 'sales', 'cashier', 'none'), async (req, res, next) => {
     try { res.json({ success: true, ...(await inventoryService.getTransferDetails(req, req.params.id)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }

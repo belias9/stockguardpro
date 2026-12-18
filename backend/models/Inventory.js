@@ -236,6 +236,11 @@ const inventorySchema = new mongoose.Schema({
         // When true, quantity hidden from non-authorized roles
         // Set by employer/manager when inventory mode active
     },
+    inventoryModeStartedByRole: {
+        type: String,
+        enum: ['employer', 'manager', null],
+        default: null
+    },
     actualCount: {
         type: Number,
         default: null,
@@ -443,7 +448,9 @@ inventorySchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         unit: this.unit,
         quantityPerCarton: this.quantityPerCarton,
         cartonPrice: this.cartonPrice,
-        quantity: this.isBlurry && !['employer', 'manager'].includes(viewerRole)
+        quantity: this.isBlurry && (viewerRole === 'employer' || (viewerRole === 'manager' && this.inventoryModeStartedByRole !== 'employer'))
+            ? this.quantity
+            : this.isBlurry
             ? null // hidden
             : this.quantity,
         minStockLevel: this.minStockLevel,
@@ -468,7 +475,7 @@ inventorySchema.methods.toPublicJSON = function (viewerRole = 'sales') {
     };
 
     // Cost + profit visible only to privileged roles
-    if (['employer', 'manager'].includes(viewerRole)) {
+    if (viewerRole === 'employer' || (viewerRole === 'manager' && (!this.isBlurry || this.inventoryModeStartedByRole !== 'employer'))) {
         base.unitCost = this.unitCost;
         base.costValue = this.getCostValue();
         base.sellingValue = this.getSellingValue();

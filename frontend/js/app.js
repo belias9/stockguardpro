@@ -440,6 +440,9 @@ class StockGuardProApp {
     router.register('messages', pageMessages);
     router.register('support', pageSupport);
     router.register('settings', pageSettings);
+    router.register('cashier-log', pageCashierLog);
+    router.register('stock-log', pageStockLog);
+    router.register('counting', pageCounting);
 
     // Employer pages
     router.register('branch-detail', pageBranchDetail);

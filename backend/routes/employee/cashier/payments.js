@@ -49,6 +49,12 @@ router.get('/report', async (req, res, next) => {
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+// GET /api/cashier/log — immutable daily cashier transactions and journal sessions
+router.get('/log', async (req, res, next) => {
+    try { res.json({ success: true, ...(await cashierService.getLog(req)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 // POST /api/cashier/close — close session
 router.post('/close', async (req, res, next) => {
     try { res.json({ success: true, session: await cashierService.closeSession(req, req.body.notes) }); }

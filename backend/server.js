@@ -73,7 +73,8 @@ app.use(cors({
     // can use the app from another device on the same LAN. Production remains
     // restricted to the configured frontend origin.
     origin: (origin, callback) => {
-        if (!origin || configuredClientOrigins.includes(String(origin).replace(/\/$/, '')) || process.env.NODE_ENV !== 'production') {
+        if (!origin || configuredClientOrigins.includes(String(origin).replace(/\/$/, ''))
+             || process.env.NODE_ENV !== 'production') {
             return callback(null, true);
         }
         return callback(new Error('Origin is not allowed by CORS'));
