@@ -81,7 +81,7 @@ app.use(cors({
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Device-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Branch-Id', 'X-Device-Key', 'X-Device-ID'],
     maxAge: 86400
 }));
 
