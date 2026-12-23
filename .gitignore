@@ -46,5 +46,9 @@ certs/
 backups/
 *.tar.gz
 
+# Local deployment bundle; keep out of source control
+portable-install/
+StockGuardPro-portable-install.zip
+
 # Test
 .nyc_output/

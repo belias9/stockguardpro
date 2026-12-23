@@ -77,7 +77,8 @@ class SubscriptionPage {
             const payerPhone = document.getElementById('subscription-payer-phone').value.trim();
             if (!payerPhone) { ui.showToast('warning','Phone required','Enter the MTN or Orange payer phone number'); return; }
             const submitted = await subscriptionApi.requestPayment({ planId: selected?._id, billingCycle: cycle, amount: Number(price), currency: this.currency, method: 'mobile_money', provider: document.getElementById('subscription-provider').value, payerPhone, reference: reference || 'Mobile money subscription payment', evidenceUrl: evidenceUrl || undefined });
-            ui.showToast('success','Payment requested','Approve the payment on the MTN phone. StockGuardPro will check the result.');
+            const providerLabel = document.getElementById('subscription-provider').value === 'orange_money' ? 'Orange Money' : 'MTN Mobile Money';
+            ui.showToast('success','Payment requested',`Approve the payment on the ${providerLabel} phone. StockGuardPro will check the result.`);
             if (submitted.payment?._id) this.pollPaymentStatus(submitted.payment._id);
             const payments = await subscriptionApi.payments(); this.payments = payments.payments || []; this.renderHistory();
         } catch (error) { ui.showToast('error','Payment request failed',error.message); }

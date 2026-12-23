@@ -29,6 +29,7 @@ const LocalServerActivation = require('../models/LocalServerActivation');
 const { authLimiter } = require('../middleware/ratelimiter');
 const { AI_SERVICE_CATALOG, AI_SERVICE_KEYS } = require('../services/ai/planServiceCatalog');
 const { clearPlatformNameCache } = require('../services/platformBrandingService');
+const { getPaymentProviderStatus, hasConfiguredProvider } = require('../services/paymentProviderStatus');
 const TutorialVideo = require('../models/TutorialVideo');
 const PlatformApproval = require('../models/PlatformApproval');
 
@@ -685,7 +686,7 @@ router.delete('/security/sessions/:id', platformPermission('accounts.manage'), a
 router.get('/settings', platformPermission('settings.read', 'settings.manage'), async (req, res, next) => {
     try {
         const saved = await PlatformSetting.findOne({ key: 'global' }).lean();
-        const settings = { platformName: saved?.platformName || process.env.PLATFORM_NAME || 'StockGuardPro', contactEmail: saved?.contactEmail || process.env.PLATFORM_CONTACT_EMAIL || '', supportUrl: saved?.supportUrl || process.env.PLATFORM_SUPPORT_URL || '', defaultLanguage: saved?.defaultLanguage || process.env.DEFAULT_LANGUAGE || 'en', supportedLanguages: saved?.supportedLanguages || ['en', 'fr'], translations: saved?.translations || {}, timezone: saved?.timezone || process.env.TZ || 'UTC', trialDays: saved?.trialDays ?? Number(process.env.TRIAL_DAYS || 21), gracePeriodDays: saved?.gracePeriodDays ?? Number(process.env.SUBSCRIPTION_GRACE_DAYS || 3), mobileMoneyUssdCode: saved?.mobileMoneyUssdCode || process.env.MOBILE_MONEY_USSD_CODE || '*126#', secretConfiguration: { platformJwt: !!process.env.PLATFORM_JWT_SECRET, paymentProvider: !!process.env.PAYMENT_PROVIDER_SECRET, emailProvider: !!process.env.EMAIL_PROVIDER_SECRET, backupStorage: !!process.env.BACKUP_STORAGE_SECRET } };
+        const settings = { platformName: saved?.platformName || process.env.PLATFORM_NAME || 'StockGuardPro', contactEmail: saved?.contactEmail || process.env.PLATFORM_CONTACT_EMAIL || '', supportUrl: saved?.supportUrl || process.env.PLATFORM_SUPPORT_URL || '', defaultLanguage: saved?.defaultLanguage || process.env.DEFAULT_LANGUAGE || 'en', supportedLanguages: saved?.supportedLanguages || ['en', 'fr'], translations: saved?.translations || {}, timezone: saved?.timezone || process.env.TZ || 'UTC', trialDays: saved?.trialDays ?? Number(process.env.TRIAL_DAYS || 21), gracePeriodDays: saved?.gracePeriodDays ?? Number(process.env.SUBSCRIPTION_GRACE_DAYS || 3), mobileMoneyUssdCode: saved?.mobileMoneyUssdCode || process.env.MOBILE_MONEY_USSD_CODE || '*126#', secretConfiguration: { platformJwt: !!process.env.PLATFORM_JWT_SECRET, paymentProvider: hasConfiguredProvider(), emailProvider: !!process.env.EMAIL_PROVIDER_SECRET, backupStorage: !!process.env.BACKUP_STORAGE_SECRET }, paymentProviders: getPaymentProviderStatus() };
         res.json({ success: true, settings, editableInDashboard: ['platformName','contactEmail','supportUrl','defaultLanguage','timezone','trialDays','gracePeriodDays','mobileMoneyUssdCode'] });
     } catch (err) { next(err); }
 });

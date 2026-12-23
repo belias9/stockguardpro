@@ -8,6 +8,7 @@ const router = express.Router();
 const ENV = require('../config/environment');
 const { features: runtimeFeatures } = require('../config/featureAvailability');
 const { protectPlatform, platformPermission } = require('../middleware/platformAuth');
+const { getPaymentProviderStatus, hasConfiguredProvider } = require('../services/paymentProviderStatus');
 
 const DB_STATES = {
     0: 'disconnected',
@@ -44,7 +45,8 @@ router.get('/', async (req, res) => {
         features: {
             ai: runtimeFeatures.ai && !!process.env.OPENAI_API_KEY,
             whatsapp: runtimeFeatures.whatsapp && !!process.env.WHATSAPP_ACCESS_TOKEN,
-            payment: runtimeFeatures.payment && !!process.env.PAYMENT_PROVIDER,
+            payment: runtimeFeatures.payment && hasConfiguredProvider(),
+            paymentProviders: getPaymentProviderStatus(),
             sync: process.env.SYNC_ENABLED === 'true'
         },
         queues: { aiAnalysis: aiQueue },
