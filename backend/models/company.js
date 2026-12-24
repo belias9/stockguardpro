@@ -170,7 +170,8 @@ const companySchema = new mongoose.Schema({
         sync: { type: Boolean, default: true },
         inventoryMode: { type: Boolean, default: true },
         customerWhatsApp: { type: Boolean, default: false },
-        multiCurrency: { type: Boolean, default: false }
+        multiCurrency: { type: Boolean, default: false },
+        local_server: { type: Boolean, default: false }
     },
     aiServices: { type: [String], default: [] },
 

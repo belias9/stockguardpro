@@ -30,4 +30,10 @@ describe('subscription plan feature propagation', () => {
         await syncPlanFeaturesToCompanies('plan-1', ['ai_general_manager'], ['sales_intelligence', 'business_chat']);
         expect(Company.updateOne).toHaveBeenCalledWith({ _id: 'company-1' }, { $set: { features: expect.objectContaining({ ai_general_manager: true }), aiServices: ['sales_intelligence', 'business_chat'] } });
     });
+
+    test('mirrors the local server installation entitlement', async () => {
+        const state = await syncPlanFeaturesToCompanies('plan-1', ['local_server']);
+        expect(PLAN_FEATURE_KEYS).toContain('local_server');
+        expect(state.local_server).toBe(true);
+    });
 });
