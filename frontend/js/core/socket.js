@@ -1,8 +1,13 @@
 let socket = null;
 
-function initSocket() {
+function connectSocket() {
     if (!auth.token || !auth.company) return;
+    if (typeof io !== 'function') {
+        console.warn('[Socket] Socket.IO client is unavailable');
+        return;
+    }
     try {
+        if (socket) socket.disconnect();
         socket = io(CONFIG.SOCKET_URL, { auth: { token: auth.token } });
 
         socket.on('connect', () => console.log('[Socket] Connected'));
@@ -21,3 +26,12 @@ function initSocket() {
         console.error('[Socket] Init failed:', err);
     }
 }
+
+function initSocket() {
+    const ready = window.__sgpSocketClientReady || Promise.resolve(true);
+    ready.then(() => connectSocket()).catch(() => connectSocket());
+}
+
+window.addEventListener('sgp:apiEndpointChanged', () => {
+    if (auth?.token && auth?.company) connectSocket();
+});

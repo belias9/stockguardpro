@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stockguardpro-core-shell-v1';
+const CACHE_NAME = 'stockguardpro-core-shell-v2-failover';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/styles/main.css', '/js/core/runtime-config.js', '/js/core/config.js', '/js/app.js'];
 
 self.addEventListener('install', event => {
