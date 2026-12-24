@@ -1,4 +1,4 @@
-const { queueWrite } = require('../services/syncService');
+const { queueWrite, recordCloudChange } = require('../services/syncService');
 
 function toPlain(value) {
     return value?.toObject ? value.toObject({ depopulate: true, versionKey: false }) : value;
@@ -14,7 +14,9 @@ function enqueue({ doc, action, payload }) {
     const found = identity(doc);
     if (!found || !doc?._id) return Promise.resolve();
     if (doc.constructor.modelName === 'JournalEntry' && ['accounting_entry', 'receipt'].includes(found.data.source)) return Promise.resolve();
-    return queueWrite({ company: found.company, branch: found.branch, action, entityType: doc.constructor.modelName, entityId: doc._id, payload: payload || found.data });
+    const operation = { company: found.company, branch: found.branch, action, entityType: doc.constructor.modelName, entityId: doc._id, payload: payload || found.data };
+    if (process.env.APP_MODE === 'cloud') return recordCloudChange({ ...operation, operationId: doc.$locals?.syncOperationId || undefined, sourceNodeId: process.env.SYNC_NODE_ID || 'cloud' });
+    return queueWrite(operation);
 }
 
 module.exports = function offlineSyncPlugin(schema) {
@@ -33,10 +35,12 @@ module.exports = function offlineSyncPlugin(schema) {
         this.setUpdate(update);
     });
     schema.post('save', async function queueSavedDocument(doc) {
+        if (this.$locals?.syncInbound || this.$locals?.skipOfflineSync) return;
         await enqueue({ doc, action: doc.$locals.offlineSyncAction || 'UPDATE' });
     });
     schema.post('findOneAndUpdate', async function queueUpdatedDocument(doc) {
         if (!doc) return;
+        if (this.getOptions()?.syncInbound || this.getOptions()?.skipOfflineSync) return;
         const update = this.getUpdate() || {};
         const change = update.$set || update;
         const action = change.isActive === false ? 'DELETE' : 'UPDATE';

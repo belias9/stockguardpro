@@ -44,6 +44,9 @@ const syncQueueSchema = new mongoose.Schema({
 
     // Idempotency
     localId: { type: String, unique: true, required: true },
+    operationId: { type: String, default: null, index: true },
+    direction: { type: String, enum: ['outbound', 'inbound'], default: 'outbound', index: true },
+    sourceNodeId: { type: String, default: null, index: true },
     serverId: { type: mongoose.Schema.Types.ObjectId, default: null },
 
     createdAt: { type: Date, default: Date.now }

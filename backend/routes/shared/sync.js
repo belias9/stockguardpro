@@ -8,9 +8,18 @@ const router = express.Router();
 const { protect } = require('../../middleware/auth');
 const syncService = require('../../services/syncService');
 const SyncQueue = require('../../models/SyncQueue');
+const SyncChange = require('../../models/SyncChange');
 const logger = require('../../utils/logger');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
+const LocalServerActivation = require('../../models/LocalServerActivation');
+
+async function validateSyncNode(company, nodeId, branch) {
+    if (!nodeId) return false;
+    const activation = await LocalServerActivation.findOne({ company, serverId: String(nodeId), status: 'active', expiresAt: { $gt: new Date() } }).select('allowedBranches').lean();
+    if (!activation) return false;
+    return !branch || (activation.allowedBranches || []).some(item => String(item) === String(branch));
+}
 
 function conflictResponse(res, error, serverRecord) {
     return res.status(409).json({ success: false, error, serverRecord });
@@ -26,8 +35,9 @@ router.post('/receive', async (req, res, next) => {
         const signature = req.headers['x-sync-signature'];
         const company = req.headers['x-sync-company'];
         const branch = req.headers['x-sync-branch'];
+        const node = req.headers['x-sync-node'];
 
-        if (!signature || !company || !branch) {
+        if (!signature || !company || !branch || !node) {
             return res.status(400).json({ success: false, error: 'Missing sync headers' });
         }
 
@@ -41,6 +51,7 @@ router.post('/receive', async (req, res, next) => {
             logger.warn('[Sync] Invalid signature');
             return res.status(401).json({ success: false, error: 'Invalid signature' });
         }
+        if (!await validateSyncNode(company, node, branch)) return res.status(403).json({ success: false, error: 'Sync node is not authorized for this company or branch' });
 
         const { action, entityType, entityId, payload, localId } = req.body;
 
@@ -101,7 +112,9 @@ router.post('/receive', async (req, res, next) => {
                         return { ...line, account: account._id, accountCode: account.code, accountName: account.name };
                     });
                 }
-                const doc = await Model.create(safePayload);
+                const doc = new Model(safePayload);
+                doc.$locals.syncInbound = true;
+                await doc.save({ syncInbound: true });
                 serverId = doc._id;
             } else serverId = alreadyThere._id;
         } else if (action === 'UPDATE') {
@@ -125,7 +138,7 @@ router.post('/receive', async (req, res, next) => {
                 if (updatePayload.$set) delete updatePayload.$set[key];
                 else delete updatePayload[key];
             }
-            const updated = await Model.findOneAndUpdate(tenantQuery, updatePayload, { new: true, runValidators: true });
+            const updated = await Model.findOneAndUpdate(tenantQuery, updatePayload, { new: true, runValidators: true, syncInbound: true });
             if (!updated) return conflictResponse(res, 'Record changed while synchronization was running', null);
             if (entityType === 'AccountingEntry' && updated.status === 'approved') await require('../../services/ledgerService').postAccountingEntry(updated, updated.approvedBy || updated.createdBy);
             if (entityType === 'Receipt' && updated.paymentStatus === 'confirmed') await require('../../services/ledgerService').postReceipt(updated);
@@ -136,7 +149,7 @@ router.post('/receive', async (req, res, next) => {
             if (Number.isInteger(localRevision) && localRevision > 0 && (current.syncRevision || 0) !== localRevision - 1) {
                 return conflictResponse(res, 'Cloud record changed after this local deletion; manual conflict review is required', current);
             }
-            const deleted = await Model.findOneAndUpdate(tenantQuery, { $set: { isActive: false, syncRevision: localRevision || (current.syncRevision || 0) + 1 } }, { new: true });
+            const deleted = await Model.findOneAndUpdate(tenantQuery, { $set: { isActive: false, syncRevision: localRevision || (current.syncRevision || 0) + 1 } }, { new: true, syncInbound: true });
             if (!deleted) return conflictResponse(res, 'Target record is missing or outside the signed tenant/branch scope', null);
         }
 
@@ -153,6 +166,8 @@ router.post('/receive', async (req, res, next) => {
         // document id so a retry cannot create a second business record.
         await SyncQueue.findOneAndUpdate({ localId }, { $set: { company, branch, action, entityType, entityId, payload, status: 'synced', syncedAt: new Date(), serverId, error: '' }, $setOnInsert: { localId } }, { upsert: true, new: true, runValidators: true });
 
+        await syncService.recordCloudChange({ company, branch, action, entityType, entityId, payload, operationId: localId, sourceNodeId: req.headers['x-sync-node'] || 'local' });
+
         res.json({ success: true, serverId });
     } catch (err) {
         if (err.code === 11000) return res.status(200).json({ success: true, duplicate: true });
@@ -160,6 +175,35 @@ router.post('/receive', async (req, res, next) => {
         logger.error('[Sync] Receive error:', err.message);
         next(err);
     }
+});
+
+// ============================================================
+// POST /api/sync/pull — CLOUD change feed for an authenticated local node
+// ============================================================
+router.post('/pull', async (req, res, next) => {
+    try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'Sync pull is available only on the cloud server' });
+        const signature = req.headers['x-sync-signature'];
+        const syncSecret = process.env.SYNC_SECRET;
+        if (!signature || !syncSecret || syncSecret.length < 32) return res.status(401).json({ success: false, error: 'Sync authentication is not configured' });
+        const expected = syncService.signPayload(req.body, syncSecret);
+        const supplied = Buffer.from(String(signature));
+        const expectedBytes = Buffer.from(expected);
+        if (supplied.length !== expectedBytes.length || !crypto.timingSafeEqual(supplied, expectedBytes)) return res.status(401).json({ success: false, error: 'Invalid signature' });
+
+        const { company, branch, branches = [], cursor = 0, limit = 100, nodeId } = req.body || {};
+        if (!mongoose.Types.ObjectId.isValid(company) || !nodeId || String(nodeId).length > 160) return res.status(400).json({ success: false, error: 'Valid company and nodeId are required' });
+        if (!await validateSyncNode(company, nodeId, branch || null)) return res.status(403).json({ success: false, error: 'Sync node is not authorized for this company or branch' });
+        const activation = await LocalServerActivation.findOne({ company, serverId: String(nodeId), status: 'active', expiresAt: { $gt: new Date() } }).select('allowedBranches').lean();
+        const allowed = new Set((activation?.allowedBranches || []).map(item => String(item)));
+        const requestedBranches = [...new Set([...(Array.isArray(branches) ? branches : []), ...(branch ? [branch] : [])].filter(item => mongoose.Types.ObjectId.isValid(item)))];
+        if (requestedBranches.some(item => !allowed.has(String(item)))) return res.status(403).json({ success: false, error: 'Requested sync branch is not authorized' });
+        const query = { company, sequence: { $gt: Math.max(0, Number(cursor) || 0) } };
+        if (requestedBranches.length) query.$or = [{ branch: null }, { branch: { $in: requestedBranches } }];
+        const changes = await SyncChange.find(query).sort({ sequence: 1 }).limit(Math.min(500, Math.max(1, Number(limit) || 100))).lean();
+        const nextCursor = changes.length ? changes[changes.length - 1].sequence : Math.max(0, Number(cursor) || 0);
+        res.json({ success: true, changes, nextCursor, nodeId });
+    } catch (err) { next(err); }
 });
 
 // ============================================================

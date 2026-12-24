@@ -4,8 +4,33 @@
  */
 const User = require('../models/User');
 const Branch = require('../models/Branch');
+const Company = require('../models/company');
 const auditHelper = require('../utils/auditHelper');
 const { assertPlanLimit } = require('./subscriptionFeatureService');
+
+const ROLE_KEYS = ['manager', 'cashier', 'shop_buyer', 'stock', 'main_stock', 'sales', 'accounting', 'none'];
+
+async function getRoleLimits(companyId) {
+    const company = await Company.findById(companyId).select('settings.roleLimits').lean();
+    const defaults = Company.DEFAULT_ROLE_LIMITS || {};
+    return { ...defaults, ...(company?.settings?.roleLimits || {}) };
+}
+
+async function updateRoleLimits(req, values) {
+    if (!values || typeof values !== 'object' || Array.isArray(values)) throw { status: 400, message: 'roleLimits must be an object' };
+    const limits = await getRoleLimits(req.user.company);
+    for (const [key, value] of Object.entries(values)) {
+        if (!ROLE_KEYS.includes(key) || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 100000) throw { status: 400, message: `Invalid limit for role '${key}'` };
+        const count = await User.countDocuments({ company: req.user.company, role: 'employee', isActive: true, accountClosed: { $ne: true }, roles: key });
+        if (Number(value) > 0 && count > Number(value)) throw { status: 409, message: `Cannot set '${key}' below the current active assignment count (${count})` };
+        limits[key] = Number(value);
+    }
+    const company = await Company.findById(req.user.company);
+    company.settings = company.settings || {};
+    company.settings.roleLimits = limits;
+    await company.save();
+    return limits;
+}
 
 // ============================================================
 // List users (company-scoped, optional branch filter)
@@ -369,4 +394,4 @@ async function resetPassword(req, id, newPassword) {
     return { message: 'Password reset successfully' };
 }
 
-module.exports = { listUsers, getUser, createUser, updateUser, assignBranch, assignWarehouses, closeAccount, reopenAccount, deactivateUser, resetPassword };
+module.exports = { listUsers, getUser, createUser, updateUser, assignBranch, assignWarehouses, closeAccount, reopenAccount, deactivateUser, resetPassword, getRoleLimits, updateRoleLimits, ROLE_KEYS };

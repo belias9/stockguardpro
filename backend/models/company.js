@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const MAX_EMPLOYERS = 3;
+const DEFAULT_ROLE_LIMITS = Object.freeze({ manager: 5, cashier: 10, shop_buyer: 10, stock: 10, main_stock: 3, sales: 20, accounting: 10, none: 100 });
 
 const companySchema = new mongoose.Schema({
     primaryEmployer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null, index: true },
@@ -154,6 +155,18 @@ const companySchema = new mongoose.Schema({
             users: { type: Boolean, default: false },
             taskPermissions: { type: Boolean, default: false },
             applications: { type: Boolean, default: false }
+        },
+        // Maximum active company users assigned to each employee function.
+        // Zero means unlimited. Existing users are preserved if a limit is lowered.
+        roleLimits: {
+            manager: { type: Number, default: DEFAULT_ROLE_LIMITS.manager, min: 0, max: 100000 },
+            cashier: { type: Number, default: DEFAULT_ROLE_LIMITS.cashier, min: 0, max: 100000 },
+            shop_buyer: { type: Number, default: DEFAULT_ROLE_LIMITS.shop_buyer, min: 0, max: 100000 },
+            stock: { type: Number, default: DEFAULT_ROLE_LIMITS.stock, min: 0, max: 100000 },
+            main_stock: { type: Number, default: DEFAULT_ROLE_LIMITS.main_stock, min: 0, max: 100000 },
+            sales: { type: Number, default: DEFAULT_ROLE_LIMITS.sales, min: 0, max: 100000 },
+            accounting: { type: Number, default: DEFAULT_ROLE_LIMITS.accounting, min: 0, max: 100000 },
+            none: { type: Number, default: DEFAULT_ROLE_LIMITS.none, min: 0, max: 100000 }
         }
     },
     whatsappIntegration: {
@@ -282,5 +295,6 @@ companySchema.set('toObject', { virtuals: true });
 // Expose constant
 // ============================================================
 companySchema.statics.MAX_EMPLOYERS = MAX_EMPLOYERS;
+companySchema.statics.DEFAULT_ROLE_LIMITS = DEFAULT_ROLE_LIMITS;
 
 module.exports = mongoose.model('Company', companySchema);

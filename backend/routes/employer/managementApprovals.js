@@ -26,7 +26,7 @@ router.get('/', async (req, res, next) => {
             .populate('decisionBy', 'firstName lastName employeeId')
             .sort({ createdAt: -1 }).limit(500).lean();
         res.json({ success: true, approvals, total: approvals.length, status });
-    } catch (err) { next(err); }
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message, code: err.code }); next(err); }
 });
 
 router.put('/:id/decision', async (req, res, next) => {
@@ -88,7 +88,7 @@ router.put('/:id/decision', async (req, res, next) => {
         approval.decisionBy = req.user._id; approval.decisionAt = new Date(); approval.reason = String(req.body.reason || '').slice(0, 500);
         await approval.save();
         res.json({ success: true, approval });
-    } catch (err) { next(err); }
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message, code: err.code }); next(err); }
 });
 
 module.exports = router;

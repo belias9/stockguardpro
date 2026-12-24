@@ -110,6 +110,9 @@ const syncManager = {
     start() {
         if (this._interval) return;
         this.fetchStatus();
+        api.flushOfflineQueue?.().catch(() => {});
+        window.addEventListener('stockguardpro:offline-queued', () => this.updateUI());
+        window.addEventListener('stockguardpro:offline-flushed', () => this.fetchStatus());
         this._interval = setInterval(() => this.fetchStatus(), 30000);
     },
 

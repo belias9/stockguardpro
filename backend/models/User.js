@@ -25,6 +25,7 @@ const EMPLOYEE_FUNCTIONS = [
 const MAX_EMPLOYERS_PER_COMPANY = 3;
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const ROLE_LIMIT_ERROR = 'ROLE_LIMIT_REACHED';
 
 // ============================================================
 // Schema
@@ -350,6 +351,32 @@ userSchema.pre('save', async function (next) {
 });
 
 // ============================================================
+// Pre-save: enforce company role capacities
+// ============================================================
+userSchema.pre('save', async function (next) {
+    if (this.role !== 'employee' || (!this.isNew && !this.isModified('roles') && !this.isModified('isActive') && !this.isModified('accountClosed'))) return next();
+    try {
+        const Company = require('./company');
+        const company = await Company.findById(this.company).select('settings.roleLimits').lean();
+        const defaults = Company.DEFAULT_ROLE_LIMITS || { manager: 5, cashier: 10, shop_buyer: 10, stock: 10, main_stock: 3, sales: 20, accounting: 10, none: 100 };
+        const limits = { ...defaults, ...(company?.settings?.roleLimits || {}) };
+        const assignedRoles = [...new Set(this.roles || [])];
+        for (const role of assignedRoles) {
+            const limit = Number(limits[role] ?? 0);
+            if (!limit || !this.isActive || this.accountClosed) continue;
+            const count = await this.constructor.countDocuments({ company: this.company, _id: { $ne: this._id }, role: 'employee', isActive: true, accountClosed: { $ne: true }, roles: role });
+            if (count >= limit) {
+                const error = new Error(`Maximum of ${limit} active users for the '${role}' role has been reached`);
+                error.status = 409;
+                error.code = ROLE_LIMIT_ERROR;
+                return next(error);
+            }
+        }
+        next();
+    } catch (err) { next(err); }
+});
+
+// ============================================================
 // Pre-save: enforce max 3 employers per company
 // ============================================================
 userSchema.pre('save', async function (next) {
@@ -525,6 +552,7 @@ userSchema.statics.ROLES = ROLES;
 userSchema.statics.EMPLOYEE_FUNCTIONS = EMPLOYEE_FUNCTIONS;
 userSchema.statics.MAX_EMPLOYERS_PER_COMPANY = MAX_EMPLOYERS_PER_COMPANY;
 userSchema.statics.MAX_LOGIN_ATTEMPTS = MAX_LOGIN_ATTEMPTS;
+userSchema.statics.ROLE_LIMIT_ERROR = ROLE_LIMIT_ERROR;
 userSchema.statics.LOCKOUT_DURATION_MS = LOCKOUT_DURATION_MS;
 
 module.exports = mongoose.model('User', userSchema);

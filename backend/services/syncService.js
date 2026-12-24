@@ -4,9 +4,32 @@
  * Local server queue → cloud API.
  */
 const SyncQueue = require('../models/SyncQueue');
+const SyncChange = require('../models/SyncChange');
+const SyncState = require('../models/SyncState');
+const SyncSequence = require('../models/SyncSequence');
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 let flushInProgress = false;
+
+function nodeId() {
+    return String(process.env.SYNC_NODE_ID || process.env.LOCAL_SERVER_ID || (process.env.APP_MODE === 'cloud' ? 'cloud' : 'local')).trim();
+}
+
+async function nextSequence(company) {
+    const row = await SyncSequence.findOneAndUpdate(
+        { company },
+        { $inc: { nextSequence: 1 } },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+    ).lean();
+    return row.nextSequence;
+}
+
+async function recordCloudChange({ company, branch = null, action, entityType, entityId, payload, operationId = crypto.randomUUID(), sourceNodeId = 'cloud' }) {
+    if (process.env.APP_MODE !== 'cloud') return null;
+    const existing = await SyncChange.findOne({ operationId }).lean();
+    if (existing) return existing;
+    return SyncChange.create({ company, branch: branch || null, action, entityType, entityId, payload, operationId, sourceNodeId, sequence: await nextSequence(company) });
+}
 
 // ============================================================
 // Queue a write for sync (called by every service on local mode)
@@ -86,7 +109,7 @@ async function flushQueue({ company, branch } = {}) {
 
     await SyncQueue.updateMany({ ...scope, status: 'syncing', lockedAt: { $lt: new Date(Date.now() - 5 * 60 * 1000) } }, { $set: { status: 'pending', lockedAt: null, error: 'Recovered a stale sync lock', nextAttemptAt: new Date() } });
     for (let i = 0; i < 50; i++) {
-        const entry = await SyncQueue.findOneAndUpdate({ ...scope, status: 'pending', attempts: { $lt: 5 }, $or: [{ nextAttemptAt: { $lte: new Date() } }, { nextAttemptAt: null }] }, { $set: { status: 'syncing', lockedAt: new Date(), lastAttemptAt: new Date() }, $inc: { attempts: 1 } }, { new: true, sort: { createdAt: 1 } });
+        const entry = await SyncQueue.findOneAndUpdate({ ...scope, status: 'pending', $or: [{ nextAttemptAt: { $lte: new Date() } }, { nextAttemptAt: null }] }, { $set: { status: 'syncing', lockedAt: new Date(), lastAttemptAt: new Date() }, $inc: { attempts: 1 } }, { new: true, sort: { createdAt: 1 } });
         if (!entry) break;
 
         try {
@@ -108,7 +131,8 @@ async function flushQueue({ company, branch } = {}) {
                     'Content-Type': 'application/json',
                     'X-Sync-Signature': signature,
                     'X-Sync-Branch': entry.branch.toString(),
-                    'X-Sync-Company': entry.company.toString()
+                    'X-Sync-Company': entry.company.toString(),
+                    'X-Sync-Node': nodeId()
                 },
                 body: JSON.stringify(body),
                 signal: AbortSignal.timeout(10000)
@@ -120,6 +144,9 @@ async function flushQueue({ company, branch } = {}) {
                 entry.lockedAt = null;
                 entry.syncedAt = new Date();
                 entry.serverId = data.serverId || null;
+                entry.operationId = entry.localId;
+                entry.direction = 'outbound';
+                entry.sourceNodeId = nodeId();
                 await entry.save();
                 results.success++;
             } else if (res.status === 409) {
@@ -136,9 +163,9 @@ async function flushQueue({ company, branch } = {}) {
                 throw new Error(`Cloud returned ${res.status}`);
             }
         } catch (err) {
-            entry.status = entry.attempts >= 5 ? 'failed' : 'pending';
+            entry.status = 'pending';
             entry.lockedAt = null;
-            entry.nextAttemptAt = new Date(Date.now() + Math.min(60, 2 ** entry.attempts) * 1000);
+            entry.nextAttemptAt = new Date(Date.now() + Math.min(15 * 60, 2 ** Math.min(entry.attempts, 14)) * 1000);
             entry.error = err.message;
             await entry.save();
             results.failed++;
@@ -164,6 +191,101 @@ async function getQueueStats({ company, branch } = {}) {
     const resolved = await SyncQueue.countDocuments({ ...scope, status: 'resolved' });
 
     return { pending, failed, conflicts, synced, resolved };
+}
+
+async function getSyncState(company) {
+    const state = await SyncState.findOne({ company, nodeId: nodeId() }).lean();
+    return state || { cloudCursor: 0, nodeId: nodeId() };
+}
+
+async function setSyncState(company, values) {
+    return SyncState.findOneAndUpdate(
+        { company, nodeId: nodeId() },
+        { $set: values, $setOnInsert: { company, nodeId: nodeId() } },
+        { upsert: true, new: true }
+    );
+}
+
+function modelMap() {
+    return {
+        Inventory: require('../models/Inventory'), Receipt: require('../models/Receipt'), Withdrawal: require('../models/Withdrawal'),
+        Attendance: require('../models/Attendance'), Salary: require('../models/Salary'), PreRecord: require('../models/PreRecord'),
+        Customer: require('../models/Customer'), CustomerOrder: require('../models/CustomerOrder'), CashierSession: require('../models/CashierSession'),
+        InventoryAudit: require('../models/InventoryAudit'), AccountingEntry: require('../models/AccountingEntry'), JournalEntry: require('../models/JournalEntry')
+    };
+}
+
+async function applyInboundChange(change, company) {
+    const operationId = `cloud:${change.operationId}`;
+    const already = await SyncQueue.findOne({ $or: [{ localId: operationId }, { localId: change.operationId }, { operationId: change.operationId }] }).lean();
+    if (already) return { duplicate: true };
+    const Model = modelMap()[change.entityType];
+    if (!Model) throw new Error(`Unsupported inbound entity: ${change.entityType}`);
+    const tenantQuery = { _id: change.entityId, company };
+    if (Model.schema.path('branch') && change.branch) tenantQuery.branch = change.branch;
+    else if (change.entityType === 'Withdrawal' && change.branch) tenantQuery.$or = [{ sourceBranch: change.branch }, { destinationBranch: change.branch }];
+    const rawPayload = structuredClone(change.payload || {});
+    const payload = Object.keys(rawPayload).some(key => key.startsWith('$'))
+        ? rawPayload
+        : { $set: rawPayload };
+    if (payload.$set) for (const key of ['_id', 'company', 'branch', 'sourceBranch', 'destinationBranch']) delete payload.$set[key];
+    if (change.action === 'CREATE') {
+        const found = await Model.findOne({ _id: change.entityId, company });
+        if (!found) {
+            const doc = new Model({ ...change.payload, company });
+            doc.$locals.syncInbound = true;
+            await doc.save({ syncInbound: true });
+        }
+    } else if (change.action === 'UPDATE') {
+        const current = await Model.findOne(tenantQuery).lean();
+        if (!current) throw new Error('Inbound update target is missing locally; retained for conflict review');
+        const incomingRevision = Number(change.payload?.syncRevision || change.payload?.$set?.syncRevision || 0);
+        if (incomingRevision && Number(current.syncRevision || 0) > incomingRevision) throw new Error('Local record is newer than inbound cloud update');
+        if (!incomingRevision || incomingRevision >= Number(current.syncRevision || 0)) {
+            await Model.findOneAndUpdate(tenantQuery, payload, { runValidators: true, new: true, syncInbound: true });
+        }
+    } else if (change.action === 'DELETE') {
+        await Model.findOneAndUpdate(tenantQuery, { $set: { isActive: false, syncRevision: change.payload?.syncRevision || 0 } }, { runValidators: true, syncInbound: true });
+    }
+    await SyncQueue.create({ company, branch: change.branch || change.payload?.branch || change.payload?.sourceBranch, action: change.action, entityType: change.entityType, entityId: change.entityId, payload: change.payload, localId: operationId, operationId: change.operationId, direction: 'inbound', sourceNodeId: change.sourceNodeId, status: 'synced', syncedAt: new Date(), serverId: change.entityId });
+    return { applied: true };
+}
+
+async function pullChanges({ company, branch } = {}) {
+    if (process.env.APP_MODE !== 'local' || !process.env.CLOUD_API_URL) return { skipped: true, reason: 'not_configured' };
+    const syncSecret = process.env.SYNC_SECRET;
+    if (!syncSecret || syncSecret.length < 32) return { skipped: true, reason: 'SYNC_SECRET is not configured securely' };
+    const state = await getSyncState(company);
+    const allowedBranches = String(process.env.LOCAL_ALLOWED_BRANCH_IDS || '').split(',').map(value => value.trim()).filter(Boolean);
+    const request = { company: String(company), branch: branch ? String(branch) : '', branches: allowedBranches, nodeId: nodeId(), cursor: state.cloudCursor || 0, limit: 100 };
+    const signature = signPayload(request, syncSecret);
+    let response;
+    try {
+        response = await fetch(`${process.env.CLOUD_API_URL}/sync/pull`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sync-Signature': signature }, body: JSON.stringify(request), signal: AbortSignal.timeout(15000) });
+    } catch (err) {
+        await setSyncState(company, { lastError: err.message, lastPullAt: new Date() });
+        return { skipped: true, reason: 'cloud_unavailable' };
+    }
+    if (!response.ok) {
+        const message = `Cloud pull returned ${response.status}`;
+        await setSyncState(company, { lastError: message, lastPullAt: new Date() });
+        return { skipped: true, reason: message };
+    }
+    const data = await response.json();
+    let applied = 0, duplicates = 0, conflicts = 0;
+    for (const change of data.changes || []) {
+        try {
+            const result = await applyInboundChange(change, company);
+            if (result.duplicate) duplicates++; else applied++;
+            await setSyncState(company, { cloudCursor: change.sequence, lastPullAt: new Date(), lastSuccessfulSyncAt: new Date(), lastError: '' });
+        } catch (err) {
+            conflicts++;
+            logger.error('[Sync] Inbound change retained for review', { operationId: change.operationId, error: err.message });
+            await SyncQueue.findOneAndUpdate({ localId: `cloud:${change.operationId}` }, { $set: { company, branch: change.branch || change.payload?.branch || change.payload?.sourceBranch, action: change.action, entityType: change.entityType, entityId: change.entityId, payload: change.payload, localId: `cloud:${change.operationId}`, operationId: change.operationId, direction: 'inbound', sourceNodeId: change.sourceNodeId, status: 'conflict', error: err.message, conflictReason: 'Inbound cloud change could not be applied' } }, { upsert: true, new: true });
+            break;
+        }
+    }
+    return { applied, duplicates, conflicts, cursor: (data.nextCursor ?? state.cloudCursor ?? 0) };
 }
 
 // ============================================================
@@ -233,6 +355,10 @@ function startSyncWorker() {
     setInterval(async () => {
         try {
             await flushQueue();
+            const companyIds = process.env.LOCAL_COMPANY_ID
+                ? [process.env.LOCAL_COMPANY_ID]
+                : await SyncQueue.distinct('company', { direction: 'outbound', status: { $in: ['pending', 'syncing'] } });
+            for (const company of companyIds) await pullChanges({ company });
         } catch (err) {
             logger.error('[Sync] Worker error:', err.message);
         }
@@ -247,5 +373,8 @@ module.exports = {
     retryFailed,
     resolveConflict,
     startSyncWorker,
-    signPayload
+    signPayload,
+    recordCloudChange,
+    pullChanges,
+    getSyncState
 };

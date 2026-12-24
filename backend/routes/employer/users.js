@@ -44,6 +44,24 @@ router.get('/', async (req, res, next) => {
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.get('/role-limits', authorize('employer'), async (req, res, next) => {
+    try {
+        const limits = await userService.getRoleLimits(req.user.company);
+        const User = require('../../models/User');
+        const counts = {};
+        for (const role of userService.ROLE_KEYS) counts[role] = await User.countDocuments({ company: req.user.company, role: 'employee', isActive: true, accountClosed: { $ne: true }, roles: role });
+        res.json({ success: true, limits, counts });
+    } catch (err) { next(err); }
+});
+
+router.put('/role-limits', authorize('employer'), async (req, res, next) => {
+    try {
+        const limits = await userService.updateRoleLimits(req, req.body?.roleLimits || req.body);
+        await require('../../utils/auditHelper').log(req, { action: 'ROLE_LIMITS_UPDATE', entityType: 'Company', entityId: req.user.company, entityName: 'Company role limits', changes: { after: limits } });
+        res.json({ success: true, limits });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message, code: err.code }); next(err); }
+});
+
 router.get('/:id', async (req, res, next) => {
     try { res.json({ success: true, user: await userService.getUser(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
