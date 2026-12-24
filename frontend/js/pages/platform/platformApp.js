@@ -120,12 +120,12 @@
             if (!requestedServerId) return window.alert('This request has no server ID. Ask the employer to submit a new request with the correct ID.');
             const serverId = window.prompt(`Confirm server ID for ${row.serverName}:`, requestedServerId);
             if (serverId === null) return;
-            const branchIds = window.prompt('Allowed branch IDs, comma separated:');
-            if (!branchIds) return;
+            const branchIds = (row.requestedBranches || []).map(branch => String(branch?._id || branch));
+            if (!branchIds.length) return window.alert('This request has no valid branch IDs. Ask the employer to submit it again with at least one active branch.');
             const expiresInDays = window.prompt('Activation validity in days:', '365') || '365';
             const maxDevices = window.prompt('Maximum connected LAN devices:', '10') || '10';
             try {
-                const response = await request(`/local-server-activations/${id}/approve`, { method: 'POST', body: JSON.stringify({ serverId: serverId.trim(), branchIds: branchIds.split(',').map(value => value.trim()).filter(Boolean), expiresInDays: Number(expiresInDays), maxDevices: Number(maxDevices) }) });
+                const response = await request(`/local-server-activations/${id}/approve`, { method: 'POST', body: JSON.stringify({ serverId: serverId.trim(), branchIds, expiresInDays: Number(expiresInDays), maxDevices: Number(maxDevices) }) });
                 modal('Local server token — save it now', `<p>This token will not be shown again.</p><p>Maximum connected devices: <strong>${esc(response.activation?.maxDevices || maxDevices)}</strong></p><pre style="white-space:pre-wrap;user-select:all">${esc(response.token)}</pre><p>Set it as <code>LOCAL_ACTIVATION_TOKEN</code> together with <code>LOCAL_COMPANY_ID</code> and <code>LOCAL_SERVER_ID</code>.</p>`, '<button class="btn btn-primary" data-close>Done</button>');
                 byId('platform-modal-root').querySelector('[data-close]').onclick = () => { closeModal(); loadSection('local_servers'); };
             } catch (error) { window.alert(error.message); }
