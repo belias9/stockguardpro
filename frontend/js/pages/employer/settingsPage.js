@@ -5,11 +5,12 @@ class SettingsPage {
         if (auth.user?.role !== 'employer') return this.renderEmployee(container);
         container.innerHTML = ui.loader();
         try {
-            const [res, profile, subscription, branchResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list().catch(() => ({ branches: [] }))]);
+            const [res, profile, subscription, branchResult, warehouseResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list({ isActive: true }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: true }).catch(() => ({ warehouses: [] }))]);
             this.customization = res.customization;
             this.companyProfile = profile.company;
             this.subscription = subscription.subscription;
             this.branches = (branchResult.branches || []).filter(branch => branch.isActive);
+            this.warehouses = (warehouseResult.warehouses || []).filter(warehouse => warehouse.isActive);
             this.activationRequests = [];
             if (this.subscription?.plan?.features?.includes('local_server')) {
                 try { this.activationRequests = (await api.get('/company/local-server-activation')).requests || []; } catch { this.activationRequests = []; }
@@ -52,6 +53,30 @@ class SettingsPage {
         catch (err) { ui.showToast('error', 'Password request failed', err.message); }
     }
 
+    deactivateBranch(id) {
+        const branch = (this.branches || []).find(item => String(item._id) === String(id));
+        if (!branch) return;
+        ui.confirm('Deactivate Branch', `Deactivate "${branch.name}"? Historical records will remain, but new operations will be blocked after approval.`, async () => {
+            try {
+                const result = await branchesApi.deactivate(id);
+                ui.showToast('info', 'Approval requested', result.message || 'Branch deactivation is awaiting Super Admin approval.');
+                await this.render(document.getElementById('page-content'));
+            } catch (err) { ui.showToast('error', 'Branch deactivation failed', err.message); }
+        });
+    }
+
+    deactivateWarehouse(id) {
+        const warehouse = (this.warehouses || []).find(item => String(item._id) === String(id));
+        if (!warehouse) return;
+        ui.confirm('Deactivate Warehouse', `Deactivate "${warehouse.name}"? Historical records will remain, but new operations will be blocked after approval.`, async () => {
+            try {
+                const result = await warehousesApi.deactivate(id);
+                ui.showToast('info', 'Approval requested', result.message || 'Warehouse deactivation is awaiting Super Admin approval.');
+                await this.render(document.getElementById('page-content'));
+            } catch (err) { ui.showToast('error', 'Warehouse deactivation failed', err.message); }
+        });
+    }
+
     build(container) {
         const c = this.customization;
         const companySettings = this.companyProfile?.settings || {};
@@ -71,6 +96,15 @@ class SettingsPage {
                 </div>
             </div>
             <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-lock"></i> Company Login Security</h3></div><div class="card-body"><p class="text-secondary">Company password changes require approval from the platform Super Admin. The Super Admin never sees the password.</p><div class="grid-2 gap-3"><div class="form-group"><label>Current company password</label><input type="password" id="company-current-password" autocomplete="current-password"></div><div class="form-group"><label>New company password</label><input type="password" id="company-new-password" minlength="8" autocomplete="new-password"></div></div><button class="btn btn-primary" onclick="pageSettings.requestCompanyPasswordChange()"><i class="fas fa-paper-plane"></i> Request Password Change</button></div></div>
+            <div class="card mb-4" id="company-locations">
+                <div class="card-header"><h3><i class="fas fa-code-branch"></i> Branches and Warehouses</h3></div>
+                <div class="card-body"><p class="text-secondary">Deactivate an active branch or warehouse without deleting its historical records. Deactivation requires Super Admin approval.</p>
+                    <div class="grid-2 gap-3">
+                        <div><h4>Branches</h4>${(this.branches || []).map(branch => `<div class="flex justify-between items-center p-2 mb-2 rounded" style="background:var(--bg-primary)"><span><strong>${utils.escapeHtml(branch.name)}</strong><small class="block text-muted">${utils.escapeHtml(branch.code || '')} · ${utils.escapeHtml(branch.address?.city || '')}</small></span><button type="button" class="btn btn-sm btn-danger" onclick="pageSettings.deactivateBranch('${branch._id}')">Deactivate</button></div>`).join('') || '<p class="text-muted">No active branches.</p>'}</div>
+                        <div><h4>Warehouses</h4>${(this.warehouses || []).map(warehouse => `<div class="flex justify-between items-center p-2 mb-2 rounded" style="background:var(--bg-primary)"><span><strong>${utils.escapeHtml(warehouse.name)}</strong><small class="block text-muted">${utils.escapeHtml(warehouse.code || '')} · ${utils.escapeHtml(warehouse.branch?.name || '')}</small></span><button type="button" class="btn btn-sm btn-danger" onclick="pageSettings.deactivateWarehouse('${warehouse._id}')">Deactivate</button></div>`).join('') || '<p class="text-muted">No active warehouses.</p>'}</div>
+                    </div>
+                </div>
+            </div>
             <div class="card mb-4" id="company-branding">
                 <div class="card-header"><h3><i class="fas fa-image"></i> Company Branding</h3></div>
                 <div class="card-body"><p class="text-secondary">Upload your company logo or create a simple initials logo. The saved logo is used on company receipts.</p>
