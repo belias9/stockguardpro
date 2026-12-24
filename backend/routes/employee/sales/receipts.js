@@ -123,7 +123,10 @@ router.get('/:id/print', protect, async (req, res, next) => {
         const tpl = custom.receiptTemplate || {};
         const company = await Company.findById(req.user.company);
         const logo = tpl.logoUrl || company.logo || '';
-        const safeLogo = /^\/uploads\/logos\/[\w.-]+$/.test(logo) || /^https:\/\//i.test(logo) ? escapeHtml(logo) : '';
+        const safeLogo = /^\/uploads\/logos\/[\w.-]+$/.test(logo)
+            || /^https:\/\//i.test(logo)
+            || /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i.test(logo)
+            ? escapeHtml(logo) : '';
         
         const language = String(req.query.language || 'en').toLowerCase().startsWith('fr') ? 'fr' : 'en';
         const labels = language === 'fr' ? { receipt: 'Reçu', date: 'Date', customer: 'Client', time: 'Heure', phone: 'Téléphone', store: 'Magasin', soldBy: 'Vendeur', payment: 'Paiement', description: 'Description', qty: 'Qté', unitPrice: 'Prix unitaire', total: 'Total', subtotal: 'Sous-total', discount: 'Remise', tax: 'Taxe', includedTax: 'Taxe incluse dans le prix', addedTax: 'Taxe ajoutée', customerSignature: 'Signature du client', sellerSignature: 'Signature du vendeur', print: 'Imprimer le reçu', thanks: 'Merci pour votre achat !' } : { receipt: 'Receipt', date: 'Date', customer: 'Customer', time: 'Time', phone: 'Phone', store: 'Store', soldBy: 'Sold By', payment: 'Payment', description: 'Description', qty: 'Qty', unitPrice: 'Unit Price', total: 'Total', subtotal: 'Subtotal', discount: 'Discount', tax: 'Tax', includedTax: 'Tax included in price', addedTax: 'Tax added', customerSignature: 'Customer Signature', sellerSignature: 'Seller Signature', print: 'Print Receipt', thanks: 'Thank you for your business!' };

@@ -7,6 +7,7 @@ const utils = {
     },
     resolveAssetUrl(value) {
         if (!value) return '';
+        if (/^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/i.test(String(value))) return String(value);
         try {
             const apiOrigin = new URL(CONFIG.API_BASE_URL, window.location.origin).origin;
             const resolved = new URL(String(value), apiOrigin);
