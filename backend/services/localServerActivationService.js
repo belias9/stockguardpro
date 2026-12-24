@@ -12,13 +12,15 @@ function rawToken() { return `sgp_local_${crypto.randomBytes(32).toString('base6
 
 async function requestActivation({ company, requestedBy, serverName, serverId, branchIds }) {
     if (!mongoose.isValidObjectId(company)) throw Object.assign(new Error('Invalid company'), { status: 400 });
+    const normalizedServerId = String(serverId || '').trim();
+    if (!normalizedServerId) throw Object.assign(new Error('A server ID is required'), { status: 400, code: 'INVALID_SERVER_ID' });
     const branches = [...new Set((branchIds || []).map(String))];
     if (!branches.length) throw Object.assign(new Error('Select at least one branch for the local server'), { status: 400 });
     const valid = await Branch.find({ _id: { $in: branches }, company, isActive: true }).select('_id').lean();
     if (valid.length !== branches.length) throw Object.assign(new Error('One or more requested branches are invalid'), { status: 400 });
-    const existing = await LocalServerActivation.findOne({ company, serverId: String(serverId || '').trim(), status: 'pending' });
+    const existing = await LocalServerActivation.findOne({ company, serverId: normalizedServerId, status: 'pending' });
     if (existing) return existing;
-    return LocalServerActivation.create({ company, requestedBy, serverName: String(serverName).trim(), serverId: String(serverId || '').trim(), requestedBranches: valid.map(row => row._id) });
+    return LocalServerActivation.create({ company, requestedBy, serverName: String(serverName).trim(), serverId: normalizedServerId, requestedBranches: valid.map(row => row._id) });
 }
 
 async function issueActivation({ activationId, platformAdmin, serverId, branchIds, expiresInDays = 365, maxDevices = 10 }) {
@@ -30,12 +32,16 @@ async function issueActivation({ activationId, platformAdmin, serverId, branchId
     if (!subscription || !eligibleSubscription.includes(subscription.status) || (subscription.expiresAt && subscription.expiresAt < new Date()) || (subscription.trialEndsAt && subscription.trialEndsAt < new Date())) {
         throw Object.assign(new Error('Company does not have an eligible subscription'), { status: 409 });
     }
+    const requestedServerId = String(activation.serverId || '').trim();
+    const confirmedServerId = String(serverId || '').trim();
+    if (!requestedServerId || !confirmedServerId || confirmedServerId !== requestedServerId) {
+        throw Object.assign(new Error('Invalid server ID. Enter the exact server ID from the company request.'), { status: 400, code: 'INVALID_SERVER_ID' });
+    }
     const requested = [...new Set((branchIds?.length ? branchIds : activation.requestedBranches).map(String))];
     const valid = await Branch.find({ _id: { $in: requested }, company: activation.company, isActive: true }).select('_id').lean();
     if (!valid.length || valid.length !== requested.length) throw Object.assign(new Error('Allowed branch list is invalid'), { status: 400 });
     const token = rawToken();
-    activation.serverId = String(serverId || activation.serverId || '').trim();
-    if (!activation.serverId) throw Object.assign(new Error('A registered server ID is required'), { status: 400 });
+    activation.serverId = requestedServerId;
     activation.allowedBranches = valid.map(row => row._id);
     activation.maxDevices = Math.min(10000, Math.max(1, Number(maxDevices) || 10));
     activation.tokenHash = await bcrypt.hash(token, 12);
