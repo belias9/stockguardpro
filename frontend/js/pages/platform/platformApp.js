@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
     const profileKey = 'sgp_platform_admin';
     const configuredApi = String(window.STOCKGUARD_API_URL || '').trim().replace(/\/+$/, '');
     const frontendDevPorts = new Set(['3000', '4173', '5173', '5500', '5501', '8080', '8081']);
@@ -113,7 +113,23 @@
     function renderLocalServers(result) {
         const rows = result.requests || [];
         byId('platform-content').innerHTML = `<h2>Authorized local servers</h2><p class="platform-muted">Review company requests and issue one-time activation tokens. Tokens are shown only once and must be stored in the local server environment.</p><div style="overflow:auto"><table class="platform-table"><thead><tr><th>Company</th><th>Server</th><th>Requested branches</th><th>Status</th><th>Devices</th><th>Expiry</th><th>Actions</th></tr></thead><tbody>${rows.map(row => { const requested = row.requestedBranches || []; const allowed = row.allowedBranches || []; const canApprove = admin?.role === 'super_admin' && row.status === 'pending'; const canRevoke = admin?.role === 'super_admin' && row.status === 'active'; return `<tr><td><strong>${esc(row.company?.name || row.company || '')}</strong><br><small>${esc(row.company?.email || '')}</small></td><td>${esc(row.serverName)}<br><small>${esc(row.serverId || 'No server ID')}</small></td><td>${(allowed.length ? allowed : requested).map(branch => `<span class="badge">${esc(branch.name || branch.code || branch)}</span>`).join(' ') || 'None'}</td><td>${statusBadge(row.status)}</td><td>${row.connectedDevices ?? 0} / ${row.maxDevices || '—'}</td><td>${row.expiresAt ? new Date(row.expiresAt).toLocaleString() : '—'}</td><td>${canApprove ? `<button class="btn btn-sm btn-primary" data-approve-local="${esc(row._id)}">Approve</button>` : ''}${canRevoke ? ` <button class="btn btn-sm btn-danger" data-revoke-local="${esc(row._id)}">Revoke</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="platform-empty">No local-server requests.</td></tr>'}</tbody></table></div>`;
-        byId('platform-content').querySelectorAll('[data-approve-local]').forEach(button => button.onclick = async () => { const id = button.dataset.approveLocal; const serverId = window.prompt('Registered server ID:'); const branchIds = window.prompt('Allowed branch IDs, comma separated:'); if (!serverId || !branchIds) return; const expiresInDays = window.prompt('Activation validity in days:', '365') || '365'; const maxDevices = window.prompt('Maximum connected LAN devices:', '10') || '10'; try { const response = await request(`/local-server-activations/${id}/approve`, { method: 'POST', body: JSON.stringify({ serverId, branchIds: branchIds.split(',').map(value => value.trim()).filter(Boolean), expiresInDays: Number(expiresInDays), maxDevices: Number(maxDevices) }) }); modal('Local server token — save it now', `<p>This token will not be shown again.</p><p>Maximum connected devices: <strong>${esc(response.activation?.maxDevices || maxDevices)}</strong></p><pre style="white-space:pre-wrap;user-select:all">${esc(response.token)}</pre><p>Set it as <code>LOCAL_ACTIVATION_TOKEN</code> together with <code>LOCAL_COMPANY_ID</code> and <code>LOCAL_SERVER_ID</code>.</p>`, '<button class="btn btn-primary" data-close>Done</button>'); byId('platform-modal-root').querySelector('[data-close]').onclick = () => { closeModal(); loadSection('local_servers'); }; } catch (error) { window.alert(error.message); } });
+        byId('platform-content').querySelectorAll('[data-approve-local]').forEach(button => button.onclick = async () => {
+            const id = button.dataset.approveLocal;
+            const row = rows.find(item => String(item._id) === String(id));
+            const requestedServerId = String(row?.serverId || '').trim();
+            if (!requestedServerId) return window.alert('This request has no server ID. Ask the employer to submit a new request with the correct ID.');
+            const serverId = window.prompt(`Confirm server ID for ${row.serverName}:`, requestedServerId);
+            if (serverId === null) return;
+            const branchIds = window.prompt('Allowed branch IDs, comma separated:');
+            if (!branchIds) return;
+            const expiresInDays = window.prompt('Activation validity in days:', '365') || '365';
+            const maxDevices = window.prompt('Maximum connected LAN devices:', '10') || '10';
+            try {
+                const response = await request(`/local-server-activations/${id}/approve`, { method: 'POST', body: JSON.stringify({ serverId: serverId.trim(), branchIds: branchIds.split(',').map(value => value.trim()).filter(Boolean), expiresInDays: Number(expiresInDays), maxDevices: Number(maxDevices) }) });
+                modal('Local server token — save it now', `<p>This token will not be shown again.</p><p>Maximum connected devices: <strong>${esc(response.activation?.maxDevices || maxDevices)}</strong></p><pre style="white-space:pre-wrap;user-select:all">${esc(response.token)}</pre><p>Set it as <code>LOCAL_ACTIVATION_TOKEN</code> together with <code>LOCAL_COMPANY_ID</code> and <code>LOCAL_SERVER_ID</code>.</p>`, '<button class="btn btn-primary" data-close>Done</button>');
+                byId('platform-modal-root').querySelector('[data-close]').onclick = () => { closeModal(); loadSection('local_servers'); };
+            } catch (error) { window.alert(error.message); }
+        });
         byId('platform-content').querySelectorAll('[data-revoke-local]').forEach(button => button.onclick = async () => { const reason = window.prompt('Reason for revocation:'); if (!reason) return; try { await request(`/local-server-activations/${button.dataset.revokeLocal}/revoke`, { method: 'POST', body: JSON.stringify({ reason }) }); await loadSection('local_servers'); } catch (error) { window.alert(error.message); } });
     }
     function renderApprovals(result) {
