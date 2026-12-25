@@ -54,7 +54,8 @@ const cashierSessionSchema = new mongoose.Schema({
         profitMargin: { type: Number, default: 0 },             // hidden from cashier
         disputedCount: { type: Number, default: 0 },
         pendingCount: { type: Number, default: 0 },
-        averageTicket: { type: Number, default: 0 }
+        averageTicket: { type: Number, default: 0 },
+        paymentMethods: { type: Map, of: Number, default: {} }
     },
 
     // ============ Opening / closing ============
@@ -124,6 +125,12 @@ cashierSessionSchema.methods.recalculateTotals = function () {
     this.totals.averageTicket = this.totals.transactionCount > 0
         ? this.totals.totalReceived / this.totals.transactionCount
         : 0;
+    const paymentMethods = {};
+    confirmed.forEach(transaction => {
+        const key = transaction.paymentMethod || 'other';
+        paymentMethods[key] = (paymentMethods[key] || 0) + Number(transaction.amount || 0);
+    });
+    this.totals.paymentMethods = paymentMethods;
 };
 
 cashierSessionSchema.methods.close = function (notes = '') {
@@ -166,6 +173,7 @@ cashierSessionSchema.methods.toPublicJSON = function (viewerRole = 'cashier') {
             disputedCount: this.totals.disputedCount,
             pendingCount: this.totals.pendingCount,
             averageTicket: this.totals.averageTicket
+            ,paymentMethods: this.totals.paymentMethods instanceof Map ? Object.fromEntries(this.totals.paymentMethods) : { ...(this.totals.paymentMethods || {}) }
         },
         transactions: this.transactions.map(t => ({
             receiptId: t.receiptId,

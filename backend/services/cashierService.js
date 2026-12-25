@@ -20,25 +20,6 @@ async function getOrCreateSession(req) {
         date: today
     });
 
-    // A closed session is immutable. New confirmations are assigned to the
-    // next business session instead of failing with "Session is closed".
-    // Employers can still review or intervene through the session handover.
-    if (session?.status === 'closed') {
-        const nextDate = new Date(today);
-        nextDate.setDate(nextDate.getDate() + 1);
-        session = await CashierSession.findOne({ cashier: req.user._id, date: nextDate });
-        if (!session) {
-            session = await CashierSession.create({
-                company: req.user.company,
-                branch: req.user.branch,
-                cashier: req.user._id,
-                cashierName: `${req.user.firstName} ${req.user.lastName}`,
-                date: nextDate
-            });
-        }
-        return session;
-    }
-
     if (!session) {
         session = await CashierSession.create({
             company: req.user.company,
@@ -61,7 +42,8 @@ async function getCurrentSession(req) {
     const end = new Date(start); end.setDate(end.getDate() + 1);
     const [sales] = await Receipt.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, paymentStatus: 'confirmed', status: { $nin: ['cancelled', 'refunded'] }, createdAt: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$totalAmount' }, credit: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'credit'] }, '$totalAmount', 0] } } } }]);
     const [expenses] = await AccountingEntry.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved', date: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]);
-    return { ...session.toPublicJSON('cashier'), summary: { totalSales: sales?.total || 0, creditSales: sales?.credit || 0, totalExpenses: expenses?.total || 0, totalConfirmedPayments: session.totals.totalReceived || 0 } };
+    const paymentMethods = session.totals.paymentMethods instanceof Map ? Object.fromEntries(session.totals.paymentMethods) : { ...(session.totals.paymentMethods || {}) };
+    return { ...session.toPublicJSON('cashier'), summary: { totalSales: session.totals.totalReceived || 0, creditSales: paymentMethods.credit || 0, totalExpenses: expenses?.total || 0, totalConfirmedPayments: session.totals.totalReceived || 0, paymentMethods } };
 }
 
 // ============================================================
@@ -71,6 +53,8 @@ async function getPendingReceipts(req) {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
+    const session = await getOrCreateSession(req);
+    if (session.status === 'closed') return [];
     const receipts = await Receipt.find({
         company: req.user.company,
         branch: req.user.branch,
@@ -92,6 +76,9 @@ async function getPendingReceipts(req) {
 // Confirm payment (adds to session)
 // ============================================================
 async function confirmPayment(req, receiptId, notes) {
+    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier') && !req.user.activeRoles?.includes('manager');
+    const cashierSession = isCashier ? await getOrCreateSession(req) : null;
+    if (cashierSession?.status === 'closed') throw { status: 409, message: 'This cashier session is closed. Only the employer can reopen it.' };
     const receipt = await Receipt.findOne({
         _id: receiptId,
         company: req.user.company,
@@ -99,7 +86,6 @@ async function confirmPayment(req, receiptId, notes) {
     });
 
     if (!receipt) throw { status: 404, message: 'Receipt not found' };
-    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier') && !req.user.activeRoles?.includes('manager');
     const isReconfirmation = receipt.paymentStatus === 'confirmed' && receipt.requiresCashierReconfirmation;
     if (receipt.paymentStatus === 'confirmed' && !isReconfirmation) throw { status: 400, message: 'Payment already confirmed' };
     if (isReconfirmation && !isCashier) throw { status: 403, message: 'Only the cashier can reconfirm this payment' };
@@ -124,7 +110,7 @@ async function confirmPayment(req, receiptId, notes) {
     // Add to cashier session
     let session = null;
     if (isCashier) {
-        session = await getOrCreateSession(req);
+        session = cashierSession || await getOrCreateSession(req);
         session.addTransaction({ receipt: receipt._id, receiptId: receipt.receiptId, amount: receipt.totalAmount, cost: receipt.totalCost, paymentMethod: receipt.paymentMethod });
         await session.save();
     }
@@ -220,6 +206,24 @@ async function closeSession(req, notes) {
     });
 
     return session.toPublicJSON('cashier');
+}
+
+async function reopenSession(req, id) {
+    if (req.user.role !== 'employer') throw { status: 403, message: 'Only the employer can reopen a closed cashier session' };
+    const session = await CashierSession.findOne({ _id: id, company: req.user.company, status: 'closed' });
+    if (!session) throw { status: 404, message: 'Closed cashier session not found' };
+    session.status = 'open';
+    session.closedAt = null;
+    session.handoverStatus = 'not_ready';
+    session.handover.receivedAmount = null;
+    session.handover.confirmedBy = null;
+    session.handover.confirmedByName = '';
+    session.handover.confirmedAt = null;
+    session.handover.notes = '';
+    session.notes = `${session.notes || ''}${session.notes ? ' | ' : ''}Reopened by employer on ${new Date().toISOString()}`;
+    await session.save();
+    await auditHelper.log(req, { action: 'UPDATE', entityType: 'CashierSession', entityId: session._id, entityName: `Reopened session ${session.date.toISOString().slice(0, 10)}` });
+    return session.toPublicJSON('employer');
 }
 
 // ============================================================
@@ -333,6 +337,7 @@ module.exports = {
     disputePayment,
     getDailyReport,
     closeSession,
+    reopenSession,
     listSessions,
     getLog,
     confirmHandover

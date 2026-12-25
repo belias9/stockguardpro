@@ -8,12 +8,16 @@
                 <div class="card-body"><div id="cash-table">${ui.loader()}</div></div>
             </div>`;
         container.insertAdjacentHTML('beforeend', `<div class="card mt-4"><div class="card-header"><h3><i class="fas fa-file-invoice"></i> Purchase Receipts</h3></div><div class="card-body"><p class="text-secondary">Read-only purchase records and supplier receipts for verification.</p><div id="cash-purchase-receipts">${ui.loader()}</div></div></div>`);
-        await Promise.all([this.loadSession(), this.loadPending(), this.loadPurchaseReceipts()]);
+        await this.loadSession();
+        await Promise.all([this.loadPending(), this.loadPurchaseReceipts()]);
     }
     async loadSession() {
         try {
             const res = await cashierApi.getSession();
             const s = res.session || {};
+            const closed = s.status === 'closed';
+            this.sessionClosed = closed;
+            const paymentMethods = s.summary?.paymentMethods || s.totals?.paymentMethods || {};
             document.getElementById('cash-stats').innerHTML = `
                 <div class="stat-card"><div class="stat-icon primary"><i class="fas fa-receipt"></i></div><div class="stat-content"><div class="stat-value">${s.totals?.transactionCount || 0}</div><div class="stat-label">Transactions</div></div></div>
                 <div class="stat-card"><div class="stat-icon success"><i class="fas fa-money-bill"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.totals?.totalReceived || 0)}</div><div class="stat-label">Received</div></div></div>
@@ -21,10 +25,19 @@
                 <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-file-invoice-dollar"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.summary?.totalExpenses || 0)}</div><div class="stat-label">Approved expenses</div></div></div>
                 <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-hand-holding-usd"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(s.totals?.totalReceived || 0)}</div><div class="stat-label">Handover total</div></div></div>
                 <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-exclamation-triangle"></i></div><div class="stat-content"><div class="stat-value">${s.totals?.disputedCount || 0}</div><div class="stat-label">Disputed</div></div></div>`;
+            document.getElementById('cash-stats').insertAdjacentHTML('beforeend', `<div class="stat-card"><div class="stat-icon success"><i class="fas fa-money-bill-wave"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(paymentMethods.cash || 0)}</div><div class="stat-label">Cash</div></div></div><div class="stat-card"><div class="stat-icon primary"><i class="fas fa-mobile-alt"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(paymentMethods.mobile_money || 0)}</div><div class="stat-label">Mobile money</div></div></div><div class="stat-card"><div class="stat-icon primary"><i class="fas fa-university"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(paymentMethods.bank_transfer || 0)}</div><div class="stat-label">Bank transfer</div></div></div><div class="stat-card"><div class="stat-icon warning"><i class="fas fa-credit-card"></i></div><div class="stat-content"><div class="stat-value">${ui.formatCurrency(paymentMethods.credit || 0)}</div><div class="stat-label">Credit</div></div></div>`);
+            const closeButton = document.querySelector('#cash-stats')?.closest('.page-content')?.querySelector('button[onclick="pageCashier.closeSession()"]') || document.querySelector('button[onclick="pageCashier.closeSession()"]');
+            if (closeButton) { closeButton.disabled = closed; closeButton.textContent = closed ? 'Session closed' : "Close today's session"; }
+            if (closed) document.getElementById('cash-table').innerHTML = '<div class="alert alert-info">This cashier session is closed. Only the employer can reopen it.</div>';
         } catch {}
     }
     async loadPending() {
         try {
+            if (this.sessionClosed) {
+                const c = document.getElementById('cash-table');
+                if (c) c.innerHTML = '<div class="alert alert-info">This cashier session is closed. Only the employer can reopen it.</div>';
+                return;
+            }
             const res = await cashierApi.getPending();
             this.pending = res.receipts || [];
             const c = document.getElementById('cash-table');

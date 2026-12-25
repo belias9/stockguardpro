@@ -18,6 +18,7 @@ const { getViewerRole } = require('./inventoryService');
 const notificationService = require('./notificationService');
 const customerService = require('./customerService');
 const ledgerService = require('./ledgerService');
+const CashierSession = require('../models/CashierSession');
 
 function calculateConfiguredTax(taxableBase, taxRule) {
     if (!taxRule) return { amount: 0, inclusive: false };
@@ -79,6 +80,13 @@ async function createReceipt(req, data) {
         items, customer, paymentMethod, paymentDetails,
         storeLocation, storeId, stockhouse, notes
     } = data;
+
+    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier') && !req.user.activeRoles?.includes('manager');
+    if (isCashier) {
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const session = await CashierSession.findOne({ cashier: req.user._id, date: today }).select('status');
+        if (session?.status === 'closed') throw { status: 409, message: 'This cashier session is closed. Only the employer can reopen it.' };
+    }
 
     if (!items || !Array.isArray(items) || items.length === 0) {
         throw { status: 400, message: 'At least one item required' };

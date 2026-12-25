@@ -4,7 +4,7 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, authorizeFunction } = require('../../../middleware/auth');
+const { protect, authorizeFunction, authorize } = require('../../../middleware/auth');
 const cashierService = require('../../../services/cashierService');
 
 router.use(protect, authorizeFunction('cashier', 'manager'));
@@ -72,6 +72,12 @@ router.post('/sessions/:id/confirm-handover', authorizeFunction('manager'), [
     body('receivedAmount').isFloat({ min: 0 }).withMessage('Valid amount received required')
 ], validate, async (req, res, next) => {
     try { res.json({ success: true, session: await cashierService.confirmHandover(req, req.params.id, req.body.receivedAmount, req.body.notes) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+// Reopening a closed receipt/cashier session is an employer-only action.
+router.post('/sessions/:id/reopen', authorize('employer'), async (req, res, next) => {
+    try { res.json({ success: true, session: await cashierService.reopenSession(req, req.params.id) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
