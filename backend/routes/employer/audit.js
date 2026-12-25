@@ -6,7 +6,7 @@ const router = express.Router();
 const { protect, authorize } = require('../../middleware/auth');
 const { exportLimiter } = require('../../middleware/ratelimiter');
 const auditService = require('../../services/auditService');
-const Company = require('../../models/Company');
+const Company = require('../../models/company');
 
 router.use(protect, authorize('employer'));
 

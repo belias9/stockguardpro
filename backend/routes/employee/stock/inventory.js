@@ -10,7 +10,7 @@ const inventoryService = require('../../../services/inventoryService');
 const Warehouse = require('../../../models/Warehouse');
 const Store = require('../../../models/Store');
 const ManagementApproval = require('../../../models/ManagementApproval');
-const Company = require('../../../models/Company');
+const Company = require('../../../models/company');
 
 router.use(protect);
 

@@ -17,7 +17,7 @@ const Customer = require('../../models/Customer');
 const ExchangeRate = require('../../models/ExchangeRate');
 const subledgerService = require('../../services/subledgerService');
 const CurrencyRevaluation = require('../../models/CurrencyRevaluation');
-const Company = require('../../models/Company');
+const Company = require('../../models/company');
 const LedgerSession = require('../../models/LedgerSession');
 const { parseStatementCsv, findStatementMatches, matchStatementLine } = require('../../services/bankStatementService');
 
