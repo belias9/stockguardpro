@@ -16,6 +16,7 @@ const preRecordSchema = new mongoose.Schema({
 
     // ============ Identity ============
     preRecordId: { type: String, unique: true, required: true },  // PR-YYMMDD-XXXX
+    entryType: { type: String, enum: ['purchase', 'direct_stock'], default: 'purchase', index: true },
 
     // ============ Buyer ============
     buyer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -146,6 +147,7 @@ preRecordSchema.methods.toPublicJSON = function (viewerRole = 'shop_buyer') {
         _id: this._id,
         id: this._id,
         preRecordId: this.preRecordId,
+        entryType: this.entryType,
         status: this.status,
         buyer: this.buyer,
         buyerName: this.buyerName,

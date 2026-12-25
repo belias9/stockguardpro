@@ -10,7 +10,7 @@
             <div class="card mb-4">
                 <div class="card-header">
                     <h3><i class="fas fa-boxes"></i> Stock Operations</h3>
-                    ${canOperate ? '<button class="btn btn-primary" onclick="pageStockOps.showCreate()"><i class="fas fa-plus"></i> Add Item</button>' : ''}
+                    ${canOperate ? '<div class="flex gap-2"><button class="btn btn-primary" onclick="pageStockOps.showEnterStock()"><i class="fas fa-truck-loading"></i> Enter Stock</button><button class="btn btn-secondary" onclick="pageStockOps.showCreate()"><i class="fas fa-plus"></i> Add Item</button></div>' : ''}
                 </div>
                 <div class="card-body">
                     <p class="text-secondary">${canOperate ? 'Main Stock Personnel can enter stock and manage their assigned warehouse operations.' : 'Ordinary Stock Personnel receive stock only through approved transfer requests into their assigned warehouse.'}</p>
@@ -79,8 +79,64 @@
             { key: 'quantity', label: 'Qty', format: (v, r) => `<span class="${v <= r.reorderPoint ? 'text-danger' : ''}">${v} ${r.unit}</span>` },
             { key: 'locationType', label: 'Location', format: (value, row) => value === 'store' ? `Store: ${row.store?.name || '-'}` : `Warehouse: ${row.warehouse?.name || '-'}` }
         ];
-        const actions = this.canOperateStock() ? [{ icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageStockOps.showAdjust' }] : [];
-        c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.items, { actions }), this.inventoryLocked);
+        c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.items), this.inventoryLocked);
+    }
+    async showEnterStock() {
+        const locationRes = await inventoryApi.options();
+        const warehouses = locationRes.warehouses || [];
+        if (!warehouses.length) { ui.showToast('warning', 'No warehouses', 'Create a warehouse before entering stock'); return; }
+        const content = `<form id="direct-stock-form">
+            <div class="form-group"><label>Warehouse *</label><select id="direct-stock-warehouse" required>${warehouses.map(w => `<option value="${w._id}">${utils.escapeHtml(w.name)}</option>`).join('')}</select></div>
+            <div class="form-group"><label>Supplier</label><input type="text" id="direct-stock-supplier" maxlength="160"></div>
+            <div id="direct-stock-items"><div class="direct-stock-item grid-4 gap-2 mb-2">
+                <div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>
+            </div></div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="pageStockOps.addDirectStockRow()">+ Add Item</button>
+            <div class="form-group mt-3"><label>Supplier receipt image *</label><input type="file" id="direct-stock-receipt" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>Required. JPG/JPEG, PNG, or WebP; maximum 1 MB. This receipt will be visible to the cashier.</small></div>
+        </form>`;
+        ui.showModal('Enter Stock Directly', content, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.submitDirectStock()">Enter Stock</button>');
+        this.bindDirectStockRows();
+    }
+    addDirectStockRow() {
+        const c = document.getElementById('direct-stock-items');
+        if (!c) return;
+        const row = document.createElement('div'); row.className = 'direct-stock-item grid-4 gap-2 mb-2';
+        row.innerHTML = '<div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>';
+        c.appendChild(row); this.bindDirectStockRows();
+    }
+    bindDirectStockRows() {
+        document.querySelectorAll('.ds-mode').forEach(select => {
+            if (select.dataset.bound) return;
+            select.dataset.bound = 'true';
+            select.addEventListener('change', () => {
+                const row = select.closest('.direct-stock-item');
+                row.querySelectorAll('.ds-carton-fields').forEach(el => el.classList.toggle('hidden', select.value !== 'cartons'));
+                row.querySelector('.ds-cost').disabled = select.value === 'cartons';
+            });
+        });
+    }
+    async submitDirectStock() {
+        const items = [];
+        for (const row of document.querySelectorAll('.direct-stock-item')) {
+            const name = row.querySelector('.ds-name')?.value.trim();
+            const qty = Number(row.querySelector('.ds-qty')?.value);
+            const mode = row.querySelector('.ds-mode')?.value || 'pieces';
+            const qpc = Number(row.querySelector('.ds-qpc')?.value);
+            const cartonPrice = Number(row.querySelector('.ds-carton-price')?.value);
+            const cost = Number(row.querySelector('.ds-cost')?.value);
+            if (!name && !qty) continue;
+            if (!name || !Number.isFinite(qty) || qty <= 0 || (mode === 'cartons' && (!Number.isFinite(qpc) || qpc <= 0 || !Number.isFinite(cartonPrice) || cartonPrice < 0)) || (mode === 'pieces' && (!Number.isFinite(cost) || cost < 0))) {
+                ui.showToast('warning', 'Invalid item', 'Enter a name, quantity, and valid cost for every item'); return;
+            }
+            items.push({ itemCode: row.querySelector('.ds-code')?.value.trim().toUpperCase(), itemName: name, category: 'other', unit: 'pieces', quantity: mode === 'pieces' ? qty : undefined, cartons: mode === 'cartons' ? qty : undefined, quantityPerCarton: mode === 'cartons' ? qpc : undefined, cartonPrice: mode === 'cartons' ? cartonPrice : undefined, unitCost: mode === 'pieces' ? cost : undefined });
+        }
+        if (!items.length) { ui.showToast('warning', 'Validation', 'Add at least one item'); return; }
+        try {
+            const receiptImageUrl = await utils.readImageFile('direct-stock-receipt');
+            if (!receiptImageUrl) { ui.showToast('warning', 'Receipt required', 'Take or choose the supplier receipt image'); return; }
+            await preRecordApi.direct({ warehouseId: document.getElementById('direct-stock-warehouse').value, items, receiptImageUrl, supplier: { name: document.getElementById('direct-stock-supplier').value.trim() } });
+            ui.closeModal(); ui.showToast('success', 'Stock entered', 'Stock is available now and the receipt was sent to the cashier.'); this.load();
+        } catch (err) { ui.showToast('error', 'Could not enter stock', err.message); }
     }
     async showCreate() {
         const locationRes = await inventoryApi.options();
@@ -140,21 +196,6 @@
                 images
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'Item added'); this.load();
-        } catch (err) { ui.showToast('error', 'Error', err.message); }
-    }
-    showAdjust(index) {
-        const it = this.items[index];
-        if (!it) return;
-        const content = `<p class="mb-3"><strong>${it.name}</strong> | Current: ${it.quantity} ${it.unit}</p>
-            <div class="form-group"><label>Adjustment (+/-) *</label><input type="number" id="a-q" required step="0.01"></div>
-            <div class="form-group"><label>Reason *</label><textarea id="a-r" required></textarea></div>`;
-        const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-warning" onclick="pageStockOps.doAdjust('${it._id}')">Adjust</button>`;
-        ui.showModal('Adjust Stock', content, footer);
-    }
-    async doAdjust(id) {
-        try {
-            const result = await inventoryApi.adjust(id, { adjustment: parseFloat(document.getElementById('a-q').value), reason: document.getElementById('a-r').value });
-            ui.closeModal(); ui.showToast(result.pendingApproval ? 'info' : 'success', result.pendingApproval ? 'Pending approval' : 'Adjusted', result.message || (result.pendingApproval ? 'A manager or employer must approve this adjustment.' : 'Stock updated')); this.load();
         } catch (err) { ui.showToast('error', 'Error', err.message); }
     }
 }

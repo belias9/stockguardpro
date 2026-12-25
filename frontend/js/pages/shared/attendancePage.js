@@ -198,6 +198,7 @@
     async loadToday() {
         try {
             const res = await attendanceApi.today();
+            const attendanceRows = [...(res.present || []), ...(res.late || []), ...(res.absent || []), ...(res.onLeave || []), ...(res.earlyDeparture || []), ...(res.employerAttendance || [])];
             document.getElementById('attendance-summary').innerHTML = `
                 <div class="stats-grid">
                     <div class="stat-card"><div class="stat-icon success"><i class="fas fa-user-check"></i></div><div class="stat-content"><div class="stat-value">${res.present?.length || 0}</div><div class="stat-label">Present</div></div></div>
@@ -205,8 +206,8 @@
                     <div class="stat-card"><div class="stat-icon danger"><i class="fas fa-user-times"></i></div><div class="stat-content"><div class="stat-value">${res.absent?.length || 0}</div><div class="stat-label">Absent</div></div></div>
                     <div class="stat-card"><div class="stat-icon info"><i class="fas fa-question-circle"></i></div><div class="stat-content"><div class="stat-value">${res.notYetClocked?.length || 0}</div><div class="stat-label">Not Clocked</div></div></div>
                 </div>
-                <h4 class="mt-3">Employer attendance</h4>
-                ${(res.employerAttendance || []).length ? `<div class="table-container"><table><thead><tr><th>Employer</th><th>Branch</th><th>Clock in</th><th>Clock out</th><th>Status</th></tr></thead><tbody>${res.employerAttendance.map(a => `<tr><td>${utils.escapeHtml(a.employee?.firstName || '')} ${utils.escapeHtml(a.employee?.lastName || '')}</td><td>${utils.escapeHtml(a.branch?.name || '')}</td><td>${a.clockIn?.time ? new Date(a.clockIn.time).toLocaleTimeString() : '—'}</td><td>${a.clockOut?.time ? new Date(a.clockOut.time).toLocaleTimeString() : '—'}</td><td>${utils.escapeHtml(a.status || '')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="text-secondary">No Employer attendance recorded today.</p>'}`;
+                <h4 class="mt-3">Today’s attendance records</h4>
+                ${attendanceRows.length ? `<div class="table-container"><table><thead><tr><th>Employee</th><th>Branch</th><th>Clock in</th><th>Clock out</th><th>Status</th><th>Hours</th></tr></thead><tbody>${attendanceRows.map(a => `<tr><td>${utils.escapeHtml(`${a.employee?.firstName || ''} ${a.employee?.lastName || ''}`.trim() || '—')}</td><td>${utils.escapeHtml(a.branch?.name || '—')}</td><td>${a.clockIn?.time ? new Date(a.clockIn.time).toLocaleTimeString() : '—'}</td><td>${a.clockOut?.time ? new Date(a.clockOut.time).toLocaleTimeString() : '—'}</td><td>${utils.escapeHtml(a.status || '—')}</td><td>${Number(a.workingHours?.totalHours || 0).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="text-secondary">No attendance records recorded today.</p>'}`;
         } catch (err) { document.getElementById('attendance-summary').innerHTML = ui.errorState(err.message); }
     }
 
@@ -276,7 +277,9 @@
                     <div class="stat-card"><div class="stat-icon danger"><i class="fas fa-times"></i></div><div class="stat-content"><div class="stat-value">${s.absent || 0}</div><div class="stat-label">Absent Days</div></div></div>
                     <div class="stat-card"><div class="stat-icon warning"><i class="fas fa-clock"></i></div><div class="stat-content"><div class="stat-value">${s.late || 0}</div><div class="stat-label">Late Days</div></div></div>
                     <div class="stat-card"><div class="stat-icon info"><i class="fas fa-hourglass"></i></div><div class="stat-content"><div class="stat-value">${(s.totalWorkingHours || 0).toFixed(1)}</div><div class="stat-label">Total Hours</div></div></div>
-                </div>`;
+                </div>
+                <h4 class="mt-3">Attendance records</h4>
+                ${(res.attendances || []).length ? `<div class="table-container"><table><thead><tr><th>Date</th><th>Clock in</th><th>Clock out</th><th>Status</th><th>Hours</th></tr></thead><tbody>${res.attendances.map(a => `<tr><td>${a.date ? new Date(a.date).toLocaleDateString() : '—'}</td><td>${a.clockIn?.time ? new Date(a.clockIn.time).toLocaleTimeString() : '—'}</td><td>${a.clockOut?.time ? new Date(a.clockOut.time).toLocaleTimeString() : '—'}</td><td>${utils.escapeHtml(a.status || '—')}</td><td>${Number(a.workingHours?.totalHours || 0).toFixed(2)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="text-secondary">No attendance records for this month.</p>'}`;
         } catch (err) { document.getElementById('emp-att-summary').innerHTML = ui.errorState(err.message); }
     }
 

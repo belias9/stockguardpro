@@ -37,6 +37,15 @@ router.post('/', authorizeFunction('shop_buyer', 'manager'), [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.post('/direct-stock', authorizeFunction('stock', 'manager'), authorizeMainStock, [
+    body('items').isArray({ min: 1 }).withMessage('At least one item is required'),
+    body('warehouseId').notEmpty().withMessage('Warehouse is required'),
+    body('receiptImageUrl').notEmpty().withMessage('Receipt image required')
+], validate, async (req, res, next) => {
+    try { res.status(201).json({ success: true, preRecord: await preRecordService.createDirectStockEntry(req, req.body) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.put('/:id', authorizeFunction('shop_buyer'), async (req, res, next) => {
     try { res.json({ success: true, preRecord: await preRecordService.updatePreRecord(req, req.params.id, req.body) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }

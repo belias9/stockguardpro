@@ -6,5 +6,6 @@ const preRecordApi = {
     update: (id, data) => api.put(`/pre-records/${id}`, data),
     confirm: (id, data) => api.put(`/pre-records/${id}/confirm`, data),
     reject: (id, data) => api.put(`/pre-records/${id}/reject`, data)
-    ,cancel: (id) => api.put(`/pre-records/${id}/cancel`, {})
+    ,cancel: (id) => api.put(`/pre-records/${id}/cancel`, {}),
+    direct: (data) => api.post('/pre-records/direct-stock', data)
 };

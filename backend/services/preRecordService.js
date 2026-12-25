@@ -199,6 +199,19 @@ async function createPreRecord(req, data) {
     return preRecord.toPublicJSON('shop_buyer');
 }
 
+// Direct warehouse delivery: create the same auditable purchase record, then
+// confirm it immediately so stock is available without waiting for purchase
+// confirmation. The receipt remains visible to cashier users for verification.
+async function createDirectStockEntry(req, data) {
+    const record = await createPreRecord(req, data);
+    const created = await PreRecord.findOne({ _id: record._id, company: req.user.company });
+    if (!created) throw { status: 404, message: 'Direct stock entry could not be created' };
+    created.entryType = 'direct_stock';
+    created.status = 'pending';
+    await created.save();
+    return confirmPreRecord(req, created._id, { notes: 'Direct warehouse stock entry; receipt sent to cashier', deliveryQuality: 'acceptable', deliveryQualityNotes: 'Received directly into warehouse', itemImages: [] });
+}
+
 // ============================================================
 // Update pre-record (buyer only, before confirm)
 // ============================================================
@@ -332,7 +345,7 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [], delivery
                 const previousQuantity = inv.quantity;
                 const newQuantity = previousQuantity + item.quantity;
                 if (newQuantity > 0) inv.unitCost = ((previousQuantity * inv.unitCost) + (item.quantity * item.unitCost)) / newQuantity;
-                inv.recordMovement({ type: 'in', quantity: item.quantity, reason: `Pre-record ${pr.preRecordId} confirmed`, reference: pr.preRecordId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
+                inv.recordMovement({ type: 'in', quantity: item.quantity, reason: `${pr.entryType === 'direct_stock' ? 'Direct stock entry' : 'Pre-record'} ${pr.preRecordId} confirmed`, reference: pr.preRecordId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
             }
             await inv.save();
         } else {
@@ -356,7 +369,7 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [], delivery
             inv.recordMovement({
                 type: 'in',
                 quantity: item.quantity,
-                reason: `Pre-record ${pr.preRecordId} confirmed`,
+                reason: `${pr.entryType === 'direct_stock' ? 'Direct stock entry' : 'Pre-record'} ${pr.preRecordId} confirmed`,
                 reference: pr.preRecordId,
                 performedBy: req.user._id,
                 performedByName: `${req.user.firstName} ${req.user.lastName}`
@@ -441,4 +454,4 @@ async function releaseStaleConfirmations(maxAgeMs = 60 * 60 * 1000) {
     return stale.length;
 }
 
-module.exports = { listPreRecords, getPreRecord, createPreRecord, updatePreRecord, confirmPreRecord, rejectPreRecord, cancelPreRecord, releaseStaleConfirmations, resolvePurchaseBranch, buildDeliveryAssessment };
+module.exports = { listPreRecords, getPreRecord, createPreRecord, createDirectStockEntry, updatePreRecord, confirmPreRecord, rejectPreRecord, cancelPreRecord, releaseStaleConfirmations, resolvePurchaseBranch, buildDeliveryAssessment };
