@@ -112,7 +112,8 @@
     downloadSavedFull(index) { this.downloadJsonCsv(`EOD_${this.savedReports[index]?.reportDate || 'report'}`, this.savedReports[index] || {}); }
     downloadJsonCsv(filename, value) {
         const rows = Object.entries(value).map(([key, val]) => [key, typeof val === 'object' ? JSON.stringify(val) : val]);
-        const csv = rows.map(row=>row.map(v=>`"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
+        const metadata = [['Company', auth.company?.name || 'StockGuardPro'], ['Title', filename], ['Generated', new Date().toISOString()], []];
+        const csv = [...metadata, ...rows].map(row=>row.map(v=>`"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
         const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=`${filename}.csv`;a.click();URL.revokeObjectURL(a.href);
     }
 
@@ -149,7 +150,7 @@
         const s = this.data.structure;
         const sales = s.sales || {};
         
-        let csv = `StockGuardPro — End of Day Report\n${new Date().toLocaleString()}\n\n`;
+        let csv = `Company,${auth.company?.name || 'StockGuardPro'}\nTitle,End of Day Report\nGenerated,${new Date().toISOString()}\n\n`;
         csv += `CASHIER\nTransactions,${sales.transactionCount || 0}\nCollected Including Tax,${sales.totalSold || 0}\nRevenue Excluding Tax,${sales.revenueExcludingTax || 0}\nGross Profit Excluding Tax,${sales.profit || 0}\nMargin,${sales.profitMargin || 0}%\n\n`;
         csv += `INVENTORY\nTotal Items,${o.inventory.totalItems}\nLow Stock,${o.inventory.lowStock}\nValue,${o.inventory.totalValue}\n\n`;
         csv += `ATTENDANCE\nPresent,${o.attendance.presentToday}\nAbsent,${o.attendance.absentToday}\nRate,${o.attendance.attendanceRate}%\n\n`;

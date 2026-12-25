@@ -41,6 +41,7 @@ function escapeSpreadsheetCell(value) {
 
 function createManagementReportCsv(report) {
     const rows = [
+        ['Report', 'Company', report.platformName || 'StockGuardPro', 'Authenticated company records'],
         ['Section', 'Metric', 'Value', 'Source'],
         ['Report', 'Template', report.template, 'StockGuardPro'],
         ['Report', 'Generated at', report.generatedAt?.toISOString?.() || report.generatedAt, 'StockGuardPro'],

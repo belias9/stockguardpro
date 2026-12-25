@@ -10,6 +10,7 @@ const inventoryService = require('../../../services/inventoryService');
 const Warehouse = require('../../../models/Warehouse');
 const Store = require('../../../models/Store');
 const ManagementApproval = require('../../../models/ManagementApproval');
+const Company = require('../../../models/Company');
 
 router.use(protect);
 
@@ -62,22 +63,60 @@ router.get('/stock-log', authorizeFunction('stock', 'manager'), async (req, res,
     } catch (err) { next(err); }
 });
 
+function csvCell(value) { return `"${String(value ?? '').replace(/"/g, '""')}"`; }
+
+function drawInventoryTable(doc, rows) {
+    const columns = [
+        { title: 'Code', key: 'code', width: 62 }, { title: 'Item', key: 'name', width: 130 },
+        { title: 'Category', key: 'category', width: 72 }, { title: 'Unit', key: 'unit', width: 42 },
+        { title: 'Qty', key: 'quantity', width: 48 }, { title: 'Cost', key: 'cost', width: 62 },
+        { title: 'Selling', key: 'selling', width: 62 }, { title: 'Location', key: 'location', width: 110 },
+        { title: 'Branch', key: 'branch', width: 82 }
+    ];
+    const left = doc.page.margins.left;
+    const rowPadding = 4;
+    const rowHeight = row => Math.max(20, ...columns.map(column => doc.heightOfString(String(row[column.key] ?? ''), { width: column.width - rowPadding * 2 }))) + rowPadding * 2;
+    const drawRowHeader = () => drawRow({}, true);
+    const drawRow = (row, header = false) => {
+        const height = header ? 24 : rowHeight(row);
+        if (doc.y + height > doc.page.height - doc.page.margins.bottom) { doc.addPage(); drawRowHeader(); }
+        const y = doc.y;
+        let x = left;
+        columns.forEach(column => {
+            doc.rect(x, y, column.width, height).fillAndStroke(header ? '#e9eef5' : '#ffffff', '#9aa7b8');
+            doc.fillColor('#172334').fontSize(7).font(header ? 'Helvetica-Bold' : 'Helvetica').text(String(header ? column.title : row[column.key] ?? ''), x + rowPadding, y + rowPadding, { width: column.width - rowPadding * 2, height: height - rowPadding * 2, ellipsis: true });
+            x += column.width;
+        });
+        doc.y = y + height;
+    };
+    drawRowHeader();
+    rows.forEach(row => drawRow(row));
+}
+
 router.get('/export.:format', authorizeFunction('stock', 'manager'), async (req, res, next) => {
     try {
         if (!['csv', 'pdf'].includes(req.params.format)) return res.status(400).json({ success: false, error: 'Export format must be csv or pdf' });
         const items = await inventoryService.exportInventory(req);
         const rows = items.map(item => ({ code: item.itemCode || '', name: item.name || '', category: item.category || '', unit: item.unit || '', quantity: item.quantity ?? 0, cost: item.unitCost ?? '', selling: item.sellingPrice ?? '', location: item.locationType === 'store' ? `Store: ${item.store?.name || ''}` : `Warehouse: ${item.warehouse?.name || ''}`, branch: item.branch?.name || '' }));
+        const company = await Company.findById(req.user.company).select('name').lean();
+        const branchName = rows[0]?.branch || 'All branches';
+        const warehouseName = req.query.warehouseId ? (rows[0]?.location?.replace(/^Warehouse:\s*/i, '') || 'Selected warehouse') : 'All warehouses';
+        const title = warehouseName === 'All warehouses' ? 'Company inventory' : `Inventory — ${warehouseName}`;
+        const generated = new Date().toISOString();
         if (req.params.format === 'csv') {
-            const escape = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
-            const csv = [['Code', 'Name', 'Category', 'Unit', 'Quantity', 'Cost', 'Selling price', 'Location', 'Branch'], ...rows.map(row => Object.values(row))].map(row => row.map(escape).join(',')).join('\r\n');
+            const metadata = [['Company', company?.name || 'StockGuardPro'], ['Title', title], ['Branch', branchName], ['Warehouse', warehouseName], ['Generated', generated], []];
+            const csv = [...metadata, ['Code', 'Name', 'Category', 'Unit', 'Quantity', 'Cost', 'Selling price', 'Location', 'Branch'], ...rows.map(row => Object.values(row))].map(row => row.map(csvCell).join(',')).join('\r\n');
             res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-inventory.csv"'); return res.send(csv);
         }
         const PDFDocument = require('pdfkit');
         const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
         res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', 'attachment; filename="stockguardpro-inventory.pdf"'); doc.pipe(res);
-        doc.fontSize(16).text('StockGuardPro — Current Inventory', { align: 'center' }).moveDown();
-        doc.fontSize(8).text(`Generated: ${new Date().toLocaleString()}`).moveDown();
-        rows.forEach(row => doc.text(`${row.code} | ${row.name} | ${row.category} | ${row.quantity} ${row.unit} | Cost: ${row.cost} | Sale: ${row.selling} | ${row.location} | ${row.branch}`));
+        doc.fontSize(16).font('Helvetica-Bold').text(company?.name || 'StockGuardPro', { align: 'center' });
+        doc.fontSize(12).font('Helvetica').text(title, { align: 'center' });
+        doc.fontSize(8).fillColor('#555').text(`Branch: ${branchName}   Warehouse: ${warehouseName}   Generated: ${new Date(generated).toLocaleString()}`, { align: 'center' }).moveDown();
+        doc.fillColor('#000');
+        if (rows.length) drawInventoryTable(doc, rows);
+        else doc.fontSize(10).text('No inventory items found for this selection.', { align: 'center' });
         doc.end();
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });

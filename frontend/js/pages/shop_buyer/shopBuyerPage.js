@@ -52,7 +52,7 @@
                     </div>
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="pageShopBuyer.addRow()">+ Add Item</button>
-                <div class="form-group mt-3"><label>Photograph receipt *</label><input type="file" id="sb-img" accept="image/*" capture="environment" required><small>JPEG, PNG, or WebP; maximum 800 KB.</small></div>
+                <div class="form-group mt-3"><label>Photograph receipt *</label><input type="file" id="sb-img" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>
             </form>`;
         const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageShopBuyer.create()">Save</button>`;
         ui.showModal('New Purchase', content, footer);

@@ -20,6 +20,21 @@
     // Keep controls aligned with the permissions returned by /me. Backend
     // authorization remains the final authority.
     const has = permission => permissions.includes('*') || permissions.includes(permission);
+    function closeMobileNav() {
+        const dashboard = byId('platform-dashboard');
+        const toggle = byId('platform-menu-toggle');
+        dashboard?.classList.remove('nav-open');
+        toggle?.setAttribute('aria-expanded', 'false');
+        toggle?.setAttribute('aria-label', 'Open platform navigation');
+    }
+    function toggleMobileNav() {
+        const dashboard = byId('platform-dashboard');
+        const toggle = byId('platform-menu-toggle');
+        if (!dashboard) return;
+        const open = dashboard.classList.toggle('nav-open');
+        toggle?.setAttribute('aria-expanded', String(open));
+        toggle?.setAttribute('aria-label', open ? 'Close platform navigation' : 'Open platform navigation');
+    }
     const request = async (path, options = {}) => {
         const response = await fetch(`${apiRoot}${path}`, { credentials: 'include', ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
         const data = await response.json().catch(() => ({}));
@@ -300,6 +315,9 @@
     byId('platform-login-form').addEventListener('submit',login);byId('platform-password-form').addEventListener('submit',changePassword);
     byId('platform-logout').addEventListener('click',logout);byId('platform-logout-desktop').addEventListener('click',logout);
     byId('platform-scroll-top')?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
-    document.querySelectorAll('.platform-nav [data-section]').forEach(button=>button.addEventListener('click',()=>loadSection(button.dataset.section)));
+    byId('platform-menu-toggle')?.addEventListener('click', toggleMobileNav);
+    byId('platform-nav-backdrop')?.addEventListener('click', closeMobileNav);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMobileNav(); });
+    document.querySelectorAll('.platform-nav [data-section]').forEach(button=>button.addEventListener('click',()=>{ closeMobileNav(); loadSection(button.dataset.section); }));
     if(admin)showDashboard();else showLogin();
 })();

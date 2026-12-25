@@ -122,7 +122,7 @@ class InventoryPage {
                 <div class="grid-3 gap-3"><div class="form-group hidden" id="i-qpc-field"><label>Pieces per carton *</label><input type="number" id="i-qpc" min="0.01" step="0.01"></div><div class="form-group hidden" id="i-carton-price-field"><label>Purchase price per carton *</label><input type="number" id="i-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece *</label><input type="number" id="i-cost" min="0" step="0.01"></div>
                     ${this.canSetPrice() ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="i-price" min="0" step="0.01"></div>' : ''}</div>
                 <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="0"></div><div class="form-group"><label>Safety stock</label><input type="number" id="i-safety-stock" min="0" value="0"></div></div>
-                <div class="form-group"><label>Take or choose item photo</label><input type="file" id="i-image" accept="image/*" capture="environment"><small>JPEG, PNG, or WebP; maximum 800 KB.</small></div>
+                <div class="form-group"><label>Take or choose item photo</label><input type="file" id="i-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>
             </form>
         `;
         const footer = `
@@ -278,7 +278,7 @@ class InventoryPage {
     showImageEdit(index) {
         const item = this.items[index];
         if (!item || !this.canOperateStock()) return;
-        ui.showModal(`Edit image — ${utils.escapeHtml(item.name)}`, `<div class="form-group"><label>Choose a new image</label><input type="file" id="inventory-image-edit" accept="image/*" capture="environment"><small>JPEG, PNG, or WebP; maximum 800 KB.</small></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageInventory.saveImage(${index})">Save image</button></div>`);
+        ui.showModal(`Edit image — ${utils.escapeHtml(item.name)}`, `<div class="form-group"><label>Choose a new image</label><input type="file" id="inventory-image-edit" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageInventory.saveImage(${index})">Save image</button></div>`);
     }
 
     async saveImage(index) {

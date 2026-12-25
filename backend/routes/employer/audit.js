@@ -6,6 +6,7 @@ const router = express.Router();
 const { protect, authorize } = require('../../middleware/auth');
 const { exportLimiter } = require('../../middleware/ratelimiter');
 const auditService = require('../../services/auditService');
+const Company = require('../../models/Company');
 
 router.use(protect, authorize('employer'));
 
@@ -31,7 +32,9 @@ router.get('/export', exportLimiter, async (req, res, next) => {
                 l.performedByName, l.performedByRole, l.severity,
                 l.success ? 'true' : 'false', l.errorMessage
             ]);
-            const csv = [headers.join(','), ...rows.map(r => r.map(c => `"${(c || '').toString().replace(/"/g, '""')}"`).join(','))].join('\n');
+            const company = await Company.findById(req.user.company).select('name').lean();
+            const metadata = [['Company', company?.name || 'StockGuardPro'], ['Title', 'Audit log export'], ['Generated', new Date().toISOString()], []];
+            const csv = [...metadata, headers, ...rows].map(r => r.map(c => `"${(c || '').toString().replace(/"/g, '""')}"`).join(',')).join('\n');
             res.setHeader('Content-Type', 'text/csv');
             res.setHeader('Content-Disposition', `attachment; filename="audit-${new Date().toISOString().split('T')[0]}.csv"`);
             return res.send(csv);

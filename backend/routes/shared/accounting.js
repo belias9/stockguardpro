@@ -17,6 +17,7 @@ const Customer = require('../../models/Customer');
 const ExchangeRate = require('../../models/ExchangeRate');
 const subledgerService = require('../../services/subledgerService');
 const CurrencyRevaluation = require('../../models/CurrencyRevaluation');
+const Company = require('../../models/Company');
 const LedgerSession = require('../../models/LedgerSession');
 const { parseStatementCsv, findStatementMatches, matchStatementLine } = require('../../services/bankStatementService');
 
@@ -220,7 +221,9 @@ router.get('/ledger/reports/:type', async (req, res, next) => {
         const totals = { debits: totalDebits, credits: totalCredits, income, expenses, netIncome: income - expenses, inBalance };
         if (req.query.format === 'csv') {
             const cell = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
-            const csv = [['Code','Account','Type','Debit balance','Credit balance'], ...accounts.map(row => [row.code,row.name,row.accountType,row.debitBalance,row.creditBalance])].map(row => row.map(cell).join(',')).join('\r\n');
+            const company = await Company.findById(req.user.company).select('name').lean();
+            const metadata = [['Company', company?.name || 'StockGuardPro'], ['Title', `${req.params.type} report`], ['As of', reportEndDate], ['Generated', new Date().toISOString()], []];
+            const csv = [...metadata, ['Code','Account','Type','Debit balance','Credit balance'], ...accounts.map(row => [row.code,row.name,row.accountType,row.debitBalance,row.creditBalance])].map(row => row.map(cell).join(',')).join('\r\n');
             res.type('text/csv').set('Content-Disposition', `attachment; filename="${req.params.type}-${reportEndDate}.csv"`).send(csv);
             return;
         }

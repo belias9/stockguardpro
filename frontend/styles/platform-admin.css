@@ -1,0 +1,65 @@
+/* Responsive platform administration layout. */
+:root { --platform-sidebar-width: 280px; --platform-content-max: 1800px; }
+html, body { min-width: 0; overflow-x: hidden; }
+.platform-shell { grid-template-columns: var(--platform-sidebar-width) minmax(0, 1fr); }
+.platform-sidebar { width: var(--platform-sidebar-width); box-sizing: border-box; z-index: 100; }
+.platform-main { width: 100%; max-width: var(--platform-content-max); box-sizing: border-box; padding: clamp(16px, 2.5vw, 30px); }
+.platform-header-left, .platform-header-actions { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.platform-header-left > div:last-child, .platform-header-actions #platform-welcome { min-width: 0; overflow-wrap: anywhere; }
+.platform-menu-toggle, .platform-nav-backdrop { display: none; }
+.platform-panel { min-width: 0; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.platform-tools > * { min-width: 0; max-width: 100%; }
+.platform-tools input, .platform-tools select, .platform-tools textarea { box-sizing: border-box; max-width: 100%; }
+.platform-modal { box-sizing: border-box; }
+@media (max-width: 1100px) {
+  :root { --platform-sidebar-width: 240px; }
+  .platform-sidebar { padding-left: 10px; padding-right: 10px; }
+  .platform-nav button { padding-left: 9px; padding-right: 9px; }
+  .platform-main { padding: 20px; }
+}
+@media (max-width: 900px) {
+  .platform-shell { display: block; }
+  .platform-sidebar { position: fixed; inset: 0 auto 0 0; width: min(86vw, 320px); height: 100dvh; transform: translateX(-105%); transition: transform .22s ease; box-shadow: 12px 0 30px rgba(15,23,42,.22); overflow-y: auto; }
+  .platform-shell.nav-open .platform-sidebar { transform: translateX(0); }
+  .platform-shell.nav-open .platform-nav-backdrop { display: block; position: fixed; inset: 0; z-index: 90; background: rgba(15,23,42,.48); }
+  .platform-nav { display: grid; overflow: visible; }
+  .platform-nav button { white-space: normal; text-align: left; }
+  .platform-menu-toggle { display: inline-grid; place-items: center; flex: 0 0 auto; width: 42px; height: 42px; border: 1px solid var(--platform-line); border-radius: 10px; background: #fff; color: var(--platform-ink); cursor: pointer; }
+  .platform-main { padding: 14px; }
+  .platform-header { align-items: flex-start; flex-wrap: wrap; margin-bottom: 16px; }
+  .platform-header-left, .platform-header-actions { width: 100%; }
+  .platform-header-actions { justify-content: space-between; flex-wrap: wrap; }
+  .platform-grid { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+  .platform-stat, .platform-panel, .platform-chart-card { padding: 13px; border-radius: 10px; }
+  .platform-stat strong { font-size: 1.25rem; }
+  .platform-tools { align-items: stretch; }
+  .platform-tools > label, .platform-tools > input, .platform-tools > select, .platform-tools > button { flex: 1 1 100%; width: 100%; }
+  .platform-tools label input, .platform-tools label select { width: 100%; }
+  .platform-plan-carousel { gap: 5px; }
+  .platform-plan-card { min-width: min(82vw, 340px); padding: 15px; }
+  .platform-modal-backdrop { padding: 8px; }
+  .platform-modal { width: 100%; max-height: 94dvh; padding: 16px; border-radius: 12px; }
+  .platform-modal-actions { flex-wrap: wrap; }
+  .platform-modal-actions .btn { flex: 1 1 auto; }
+}
+@media (max-width: 640px) {
+  .platform-header-left { align-items: flex-start; }
+  .platform-header-left > div:last-child { flex: 1 1 0; }
+  .platform-header-actions { gap: 8px; }
+  .platform-header-actions #platform-welcome { flex: 1 1 100%; }
+  .platform-table { min-width: 680px; }
+  .platform-role { padding: 12px; }
+}
+@media (max-width: 480px) {
+  .platform-login { width: auto; margin: 4vh 12px; padding: 20px; }
+  .platform-main { padding: 10px; }
+  .platform-header h1 { font-size: 1.25rem; }
+  .platform-header-actions .btn { width: 100%; }
+  .platform-grid { grid-template-columns: 1fr 1fr; }
+  .platform-stat strong { font-size: 1.1rem; }
+  .platform-role-grid { grid-template-columns: 1fr; }
+  .platform-plan-prices { grid-template-columns: 1fr; }
+  .platform-plan-actions { flex-direction: column; }
+  .platform-plan-actions .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .platform-sidebar { transition: none; } }

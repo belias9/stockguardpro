@@ -32,7 +32,7 @@
     confirmPreRecord(i) {
         const p = this.preRecords?.[i]; if (!p) return;
         const content = `<p>Enter or confirm quantities for ${p.preRecordId}. Take item photos if needed.</p>
-            ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPEG, PNG, or WebP photo; maximum 800 KB.</small></div>`).join('')}
+            ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP photo; maximum 1 MB.</small></div>`).join('')}
             <div class="form-group"><label>Delivery quality check</label><select id="confirm-delivery-quality"><option value="unknown">Not assessed</option><option value="acceptable">Acceptable</option><option value="issues">Issues found</option></select></div>
             <div class="form-group"><label>Delivery quality notes</label><textarea id="confirm-delivery-quality-notes" maxlength="1000" placeholder="Optional: note damage, shortages, or quality concerns"></textarea></div>
             <div class="form-group"><label>Confirmation notes</label><textarea id="confirm-notes"></textarea></div>`;
@@ -92,7 +92,7 @@
                     <div class="form-group"><label>Code (leave blank to generate)</label><input type="text" id="s-code"></div>
                     <div class="form-group"><label>Name *</label><input type="text" id="s-name" required></div>
                 </div>
-                <div class="form-group"><label>Item photo</label><input type="file" id="s-image" accept="image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPEG, PNG, or WebP image; maximum 800 KB.</small></div>
+                <div class="form-group"><label>Item photo</label><input type="file" id="s-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP image; maximum 1 MB.</small></div>
                 <div class="form-group"><label>Stock location *</label><select id="s-location" required>${locations.map(location => `<option value="${location.locationType}:${location._id}">${location.locationType === 'store' ? 'Store' : 'Warehouse'}: ${utils.escapeHtml(location.name)}</option>`).join('')}</select></div>
                 <div class="grid-2 gap-3">
                     <div class="form-group"><label>Category *</label><input type="text" id="s-cat" required placeholder="electronics"></div>

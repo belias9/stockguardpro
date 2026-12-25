@@ -7,12 +7,12 @@ const Warehouse = require('../models/Warehouse');
 const Branch = require('../models/Branch');
 const auditHelper = require('../utils/auditHelper');
 const { nextNamedCode } = require('./sequenceService');
+const { isValidImageReference } = require('../utils/imageValidation');
 
 function validateItemImages(images) {
     if (images === undefined) return;
-    if (!Array.isArray(images) || images.length > 5 || images.some(image => typeof image !== 'string' || image.length > 1100000 ||
-        (!/^https:\/\//i.test(image) && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(image)))) {
-        throw { status: 400, message: 'Item photos must be HTTPS links or JPEG/PNG/WebP images under 800 KB (maximum 5)' };
+    if (!Array.isArray(images) || images.length > 5 || images.some(image => !isValidImageReference(image))) {
+        throw { status: 400, message: 'Item photos must be HTTPS links or JPEG/PNG/WebP images under 1 MB (maximum 5)' };
     }
 }
 
