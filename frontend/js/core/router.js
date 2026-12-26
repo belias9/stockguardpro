@@ -25,9 +25,7 @@ class Router {
             'manager-approvals': 'Manager Approvals', 'shop-buyer': 'Purchases', 'inventory-mode': 'Inventory Mode', 'archive': 'Historical Archive', 'subscription': 'Subscription',
             'low-stock': 'Low Stock', 'branch-detail': 'Branches & Warehouses', 'employees-by-branch': 'Employees by Branch'
         };
-        const fallbackTitle = fallbackTitles[pageName] || pageName.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-        const translatedTitle = window.i18n?.t(`menu.${pageName}`);
-        const pageTitle = navItem?.textContent.trim() || (translatedTitle && translatedTitle !== `menu.${pageName}` ? translatedTitle : fallbackTitle);
+        const pageTitle = navItem?.textContent.trim() || fallbackTitles[pageName] || pageName.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
         if (title) title.textContent = pageTitle;
         document.title = `${pageTitle} · ${window.STOCKGUARD_BRAND?.name || 'StockGuardPro'}`;
         if (!page) return this.render404(pageName);
@@ -54,7 +52,7 @@ class Router {
 
     render404(name) {
         const c = document.getElementById('page-content');
-        if (c) c.innerHTML = `<div class="text-center p-5"><h3>${window.i18n?.t('Page Not Found') || 'Page Not Found'}: ${name}</h3></div>`;
+        if (c) c.innerHTML = `<div class="text-center p-5"><h3>Page Not Found: ${name}</h3></div>`;
     }
 }
 
