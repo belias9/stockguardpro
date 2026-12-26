@@ -12,7 +12,7 @@ const { isValidImageReference } = require('../utils/imageValidation');
 function validateItemImages(images) {
     if (images === undefined) return;
     if (!Array.isArray(images) || images.length > 5 || images.some(image => !isValidImageReference(image))) {
-        throw { status: 400, message: 'Item photos must be HTTPS links or JPEG/PNG/WebP images under 1 MB (maximum 5)' };
+        throw { status: 400, message: 'Item photos must be HTTPS links or JPEG/PNG/WebP images under 5 MB (maximum 5)' };
     }
 }
 

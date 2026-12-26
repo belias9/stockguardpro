@@ -59,6 +59,13 @@ const warehouseSchema = new mongoose.Schema({
         type: Boolean,
         default: true
     },
+    isDeleted: { type: Boolean, default: false, index: true },
+    deactivatedAt: { type: Date, default: null },
+    deactivatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    deactivationReason: { type: String, default: '', maxlength: 1000 },
+    deletedAt: { type: Date, default: null, index: true },
+    deletedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    deletionReason: { type: String, default: '', maxlength: 1000 },
     isDefault: {
         type: Boolean,
         default: false  // default warehouse for the branch

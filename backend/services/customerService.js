@@ -68,12 +68,18 @@ async function getCustomer(req, id) {
     if (req.user.role !== 'employer') receiptQuery.branch = req.user.branch;
     else if (req.branch) receiptQuery.branch = req.branch;
     const credit = await Receipt.aggregate([{ $match: receiptQuery }, { $match: { paymentMethod: 'credit' } }, { $group: { _id: null, total: { $sum: '$totalAmount' }, count: { $sum: 1 } } }]);
+    const pendingCredit = await Receipt.aggregate([
+        { $match: receiptQuery },
+        { $match: { paymentMethod: 'credit', $or: [{ creditStatus: 'pending_confirmation' }, { creditStatus: { $exists: false } }] } },
+        { $group: { _id: null, total: { $sum: '$totalAmount' }, count: { $sum: 1 } } }
+    ]);
     const escapedName = String(customer.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const paymentQuery = { company: req.user.company, type: 'credit_payment', status: 'approved', counterparty: { $regex: `^${escapedName}$`, $options: 'i' } };
     if (req.user.role !== 'employer') paymentQuery.branch = req.user.branch;
     else if (req.branch) paymentQuery.branch = req.branch;
     const payments = await AccountingEntry.aggregate([{ $match: paymentQuery }, { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }]);
     const creditSales = credit[0]?.total || 0;
+    const pendingCreditSales = pendingCredit[0]?.total || 0;
     const creditPayments = payments[0]?.total || 0;
     const receipts = await Receipt.find({
         ...receiptQuery
@@ -81,7 +87,8 @@ async function getCustomer(req, id) {
     return {
         ...customer.toPublicJSON(viewerRole),
         creditSales, creditPayments,
-        outstandingDebt: Math.max(0, creditSales - creditPayments),
+        pendingCreditSales,
+        outstandingDebt: Math.max(0, pendingCreditSales - creditPayments),
         creditTransactionCount: credit[0]?.count || 0,
         receipts: receipts.map(receipt => receipt.toPublicJSON(viewerRole))
     };

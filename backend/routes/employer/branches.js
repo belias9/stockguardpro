@@ -68,25 +68,47 @@ router.put('/:id', authorize('employer'), async (req, res, next) => {
     }
 });
 
+router.put('/:id/deactivate', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deactivation reason of at least 5 characters is required')], validate, async (req, res, next) => {
+    try { res.json({ success: true, branch: await branchService.deactivateBranch(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/reactivate', authorize('employer'), async (req, res, next) => {
+    try { res.json({ success: true, branch: await branchService.reactivateBranch(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.put('/:id/manager-assignment', authorize('employer'), [body('managerId').notEmpty().isMongoId()], validate, async (req, res, next) => {
     try { res.json({ success: true, branch: await branchService.assignManager(req, req.params.id, req.body.managerId) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 // DELETE /api/branches/:id (soft delete)
-router.delete('/:id', authorize('employer'), async (req, res, next) => {
+router.delete('/:id', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deletion reason of at least 5 characters is required')], validate, async (req, res, next) => {
     try {
         const Branch = require('../../models/Branch');
-        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isActive: true }).select('_id name');
+        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isDeleted: false }).select('_id name isActive');
         if (!branch) return res.status(404).json({ success: false, error: 'Active branch not found' });
-        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'branch_deactivation', targetId: branch._id, status: 'pending' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'branch_deletion', targetId: branch._id, status: 'pending' });
         if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Branch deactivation is already awaiting Super Admin approval.' });
-        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'branch_deactivation', targetId: branch._id, targetType: 'Branch' });
-        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Branch deactivation submitted for Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'branch_deletion', targetId: branch._id, targetType: 'Branch', requestReason: String(req.body.reason).trim() });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Branch deletion submitted for Super Admin approval.' });
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
     }
+});
+
+router.post('/:id/restore-request', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A restoration reason of at least 5 characters is required')], validate, async (req, res, next) => {
+    try {
+        const Branch = require('../../models/Branch');
+        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isDeleted: true }).select('_id name');
+        if (!branch) return res.status(404).json({ success: false, error: 'Deleted branch not found' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'branch_restore', targetId: branch._id, status: 'pending' });
+        if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Branch restoration is already awaiting Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'branch_restore', targetId: branch._id, targetType: 'Branch', requestReason: String(req.body.reason).trim() });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Branch restoration submitted for Super Admin approval.' });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 module.exports = router;

@@ -7,6 +7,7 @@ const CashierSession = require('../models/CashierSession');
 const Receipt = require('../models/Receipt');
 const auditHelper = require('../utils/auditHelper');
 const AccountingEntry = require('../models/AccountingEntry');
+const { clearConfirmedCredit } = require('./receiptService');
 
 // ============================================================
 // Get or create today's session for cashier
@@ -104,6 +105,7 @@ async function confirmPayment(req, receiptId, notes) {
             receipt.previousConfirmation = { confirmedByName: `${req.user.firstName} ${req.user.lastName}`, confirmedAt: new Date(), notes: notes || '' };
         }
     }
+    if (isCashier && receipt.paymentMethod === 'credit') await clearConfirmedCredit(receipt, req.user);
     await receipt.save();
     if (isCashier) await require('./ledgerService').postReceipt(receipt);
 

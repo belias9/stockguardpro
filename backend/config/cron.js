@@ -57,6 +57,13 @@ function startCronJobs() {
         } catch (err) { logger.error('[Cron] Archive run failed:', err.message); }
     });
 
+    cron.schedule('30 3 * * *', async () => {
+        try {
+            const result = await require('../services/locationLifecycleService').purgeDeletedLocations(30);
+            if (result.removedBranches || result.removedWarehouses) logger.info('[Cron] Purged deleted locations after retention period', result);
+        } catch (err) { logger.error('[Cron] Deleted location purge failed:', err.message); }
+    });
+
     cron.schedule('*/15 * * * *', async () => {
         try {
             const released = await require('../services/preRecordService').releaseStaleConfirmations();

@@ -5,12 +5,16 @@ class SettingsPage {
         if (auth.user?.role !== 'employer') return this.renderEmployee(container);
         container.innerHTML = ui.loader();
         try {
-            const [res, profile, subscription, branchResult, warehouseResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list({ isActive: true }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: true }).catch(() => ({ warehouses: [] }))]);
+            const [res, profile, subscription, branchResult, warehouseResult, inactiveBranchResult, inactiveWarehouseResult, deletedBranchResult, deletedWarehouseResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list({ isActive: true, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: true, isDeleted: false }).catch(() => ({ warehouses: [] })), branchesApi.list({ isActive: false, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: false, isDeleted: false }).catch(() => ({ warehouses: [] })), branchesApi.list({ isDeleted: true }).catch(() => ({ branches: [] })), warehousesApi.list({ isDeleted: true }).catch(() => ({ warehouses: [] }))]);
             this.customization = res.customization;
             this.companyProfile = profile.company;
             this.subscription = subscription.subscription;
             this.branches = (branchResult.branches || []).filter(branch => branch.isActive);
             this.warehouses = (warehouseResult.warehouses || []).filter(warehouse => warehouse.isActive);
+            this.inactiveBranches = inactiveBranchResult.branches || [];
+            this.inactiveWarehouses = inactiveWarehouseResult.warehouses || [];
+            this.deletedBranches = deletedBranchResult.branches || [];
+            this.deletedWarehouses = deletedWarehouseResult.warehouses || [];
             this.activationRequests = [];
             if (this.subscription?.plan?.features?.includes('local_server')) {
                 try { this.activationRequests = (await api.get('/company/local-server-activation')).requests || []; } catch { this.activationRequests = []; }
@@ -56,10 +60,12 @@ class SettingsPage {
     deactivateBranch(id) {
         const branch = (this.branches || []).find(item => String(item._id) === String(id));
         if (!branch) return;
-        ui.confirm('Deactivate Branch', `Deactivate "${branch.name}"? Historical records will remain, but new operations will be blocked after approval.`, async () => {
+        const reason = window.prompt(`Why are you deactivating "${branch.name}"?`);
+        if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.');
+        ui.confirm('Deactivate Branch', `Temporarily deactivate "${branch.name}"?`, async () => {
             try {
-                const result = await branchesApi.deactivate(id);
-                ui.showToast('info', 'Approval requested', result.message || 'Branch deactivation is awaiting Super Admin approval.');
+                await branchesApi.deactivate(id, reason.trim());
+                ui.showToast('success', 'Branch deactivated', 'The branch is temporarily inactive and can be reactivated later.');
                 await this.render(document.getElementById('page-content'));
             } catch (err) { ui.showToast('error', 'Branch deactivation failed', err.message); }
         });
@@ -68,14 +74,23 @@ class SettingsPage {
     deactivateWarehouse(id) {
         const warehouse = (this.warehouses || []).find(item => String(item._id) === String(id));
         if (!warehouse) return;
-        ui.confirm('Deactivate Warehouse', `Deactivate "${warehouse.name}"? Historical records will remain, but new operations will be blocked after approval.`, async () => {
+        const reason = window.prompt(`Why are you deactivating "${warehouse.name}"?`);
+        if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.');
+        ui.confirm('Deactivate Warehouse', `Temporarily deactivate "${warehouse.name}"?`, async () => {
             try {
-                const result = await warehousesApi.deactivate(id);
-                ui.showToast('info', 'Approval requested', result.message || 'Warehouse deactivation is awaiting Super Admin approval.');
+                await warehousesApi.deactivate(id, reason.trim());
+                ui.showToast('success', 'Warehouse deactivated', 'The warehouse is temporarily inactive and can be reactivated later.');
                 await this.render(document.getElementById('page-content'));
             } catch (err) { ui.showToast('error', 'Warehouse deactivation failed', err.message); }
         });
     }
+
+    async reactivateBranch(id) { const reason = window.prompt('Reason for reactivating this branch:'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { await branchesApi.reactivate(id, reason.trim()); ui.showToast('success', 'Branch reactivated', 'Branch operations are active again.'); await this.render(document.getElementById('page-content')); } catch (err) { ui.showToast('error', 'Could not reactivate branch', err.message); } }
+    async reactivateWarehouse(id) { const reason = window.prompt('Reason for reactivating this warehouse:'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { await warehousesApi.reactivate(id, reason.trim()); ui.showToast('success', 'Warehouse reactivated', 'Warehouse operations are active again.'); await this.render(document.getElementById('page-content')); } catch (err) { ui.showToast('error', 'Could not reactivate warehouse', err.message); } }
+    async requestDeleteBranch(id) { const reason = window.prompt('Why should this branch be permanently deleted? Super Admin approval is required.'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { const result = await branchesApi.requestDelete(id, reason.trim()); ui.showToast('info', 'Deletion requested', result.message || 'Waiting for Super Admin approval.'); await this.render(document.getElementById('page-content')); } catch (err) { ui.showToast('error', 'Could not request deletion', err.message); } }
+    async requestDeleteWarehouse(id) { const reason = window.prompt('Why should this warehouse be permanently deleted? Super Admin approval is required.'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { const result = await warehousesApi.requestDelete(id, reason.trim()); ui.showToast('info', 'Deletion requested', result.message || 'Waiting for Super Admin approval.'); await this.render(document.getElementById('page-content')); } catch (err) { ui.showToast('error', 'Could not request deletion', err.message); } }
+    async requestRestoreBranch(id) { const reason = window.prompt('Why should this deleted branch be restored?'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { await branchesApi.requestRestore(id, reason.trim()); ui.showToast('info', 'Restore requested', 'Waiting for Super Admin approval.'); } catch (err) { ui.showToast('error', 'Could not request restoration', err.message); } }
+    async requestRestoreWarehouse(id) { const reason = window.prompt('Why should this deleted warehouse be restored?'); if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.'); try { await warehousesApi.requestRestore(id, reason.trim()); ui.showToast('info', 'Restore requested', 'Waiting for Super Admin approval.'); } catch (err) { ui.showToast('error', 'Could not request restoration', err.message); } }
 
     build(container) {
         const c = this.customization;
@@ -288,6 +303,7 @@ class SettingsPage {
                 </div>
             </div>
         `;  
+        this.renderLocationLifecycle();
         this.setupSettingsTabs(container);
         if (!this.subscription?.plan?.features?.includes('local_server')) {
             const notice = document.createElement('div');
@@ -297,6 +313,13 @@ class SettingsPage {
         }
         this.updateDeductionLabels();
         this.loadDeviceStatus();
+    }
+
+    renderLocationLifecycle() {
+        const box = document.getElementById('company-locations');
+        if (!box) return;
+        const row = (label, name, meta, buttons) => `<div class="flex justify-between items-center p-2 mb-2 rounded" style="background:var(--bg-primary)"><span><strong>${utils.escapeHtml(name)}</strong><small class="block text-muted">${utils.escapeHtml(meta || '')}</small></span><span>${buttons}</span></div>`;
+        box.innerHTML = `<div class="card-header"><h3><i class="fas fa-code-branch"></i> Branches and Warehouses</h3></div><div class="card-body"><p class="text-secondary">Deactivation temporarily stops operations. Deletion requires Super Admin approval, keeps historical data, and is purged after 30 days while archived transaction records remain.</p><div class="grid-2 gap-3"><div><h4>Active branches</h4>${(this.branches || []).map(b => row('Branch', b.name, `${b.code || ''} · ${b.address?.city || ''}`, `<button class="btn btn-sm btn-warning" onclick="pageSettings.deactivateBranch('${b._id}')">Deactivate</button> <button class="btn btn-sm btn-danger" onclick="pageSettings.requestDeleteBranch('${b._id}')">Delete</button>`)).join('') || '<p class="text-muted">No active branches.</p>'}</div><div><h4>Active warehouses</h4>${(this.warehouses || []).map(w => row('Warehouse', w.name, `${w.code || ''} · ${w.branch?.name || ''}`, `<button class="btn btn-sm btn-warning" onclick="pageSettings.deactivateWarehouse('${w._id}')">Deactivate</button> <button class="btn btn-sm btn-danger" onclick="pageSettings.requestDeleteWarehouse('${w._id}')">Delete</button>`)).join('') || '<p class="text-muted">No active warehouses.</p>'}</div></div><div class="grid-2 gap-3 mt-4"><div><h4>Inactive branches</h4>${(this.inactiveBranches || []).map(b => row('Branch', b.name, b.deactivationReason || 'Temporarily inactive', `<button class="btn btn-sm btn-primary" onclick="pageSettings.reactivateBranch('${b._id}')">Reactivate</button>`)).join('') || '<p class="text-muted">No inactive branches.</p>'}</div><div><h4>Inactive warehouses</h4>${(this.inactiveWarehouses || []).map(w => row('Warehouse', w.name, w.deactivationReason || 'Temporarily inactive', `<button class="btn btn-sm btn-primary" onclick="pageSettings.reactivateWarehouse('${w._id}')">Reactivate</button>`)).join('') || '<p class="text-muted">No inactive warehouses.</p>'}</div></div><div class="grid-2 gap-3 mt-4"><div><h4>Deleted branches</h4>${(this.deletedBranches || []).map(b => row('Branch', b.name, b.deletionReason || 'Deleted; retained for 30 days', `<button class="btn btn-sm btn-secondary" onclick="pageSettings.requestRestoreBranch('${b._id}')">Request restore</button>`)).join('') || '<p class="text-muted">No deleted branches.</p>'}</div><div><h4>Deleted warehouses</h4>${(this.deletedWarehouses || []).map(w => row('Warehouse', w.name, w.deletionReason || 'Deleted; retained for 30 days', `<button class="btn btn-sm btn-secondary" onclick="pageSettings.requestRestoreWarehouse('${w._id}')">Request restore</button>`)).join('') || '<p class="text-muted">No deleted warehouses.</p>'}</div></div></div>`;
     }
 
     setupSettingsTabs(container) {

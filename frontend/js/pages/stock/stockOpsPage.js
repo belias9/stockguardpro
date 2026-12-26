@@ -1,5 +1,7 @@
 ﻿class StockOpsPage {
-    constructor() { this.items = []; }
+    constructor() { this.items = []; this.categories = []; this.units = []; }
+    categoryOptions(selected = '') { return this.categories.map(c => `<option value="${utils.escapeHtml(c.slug)}" ${c.slug === selected ? 'selected' : ''}>${utils.escapeHtml(c.name)}</option>`).join(''); }
+    unitOptions(selected = '') { return this.units.map(u => { const value = u.name.toLowerCase(); return `<option value="${utils.escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${utils.escapeHtml(u.name)}${u.abbreviation ? ` (${utils.escapeHtml(u.abbreviation)})` : ''}</option>`; }).join(''); }
     canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager') || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true); }
     async render(container) {
         const canOperate = this.canOperateStock();
@@ -32,7 +34,7 @@
     confirmPreRecord(i) {
         const p = this.preRecords?.[i]; if (!p) return;
         const content = `<p>Enter or confirm quantities for ${p.preRecordId}. Take item photos if needed.</p>
-            ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP photo; maximum 1 MB.</small></div>`).join('')}
+            ${(p.items || []).map((item, index) => `<div class="form-group"><label>${utils.escapeHtml(item.itemName)} · ${item.quantity} pieces${item.cartons ? ` (${item.cartons} cartons × ${item.quantityPerCarton})` : ''}</label><input type="file" id="confirm-photo-${index}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP photo; maximum 5 MB.</small></div>`).join('')}
             <div class="form-group"><label>Delivery quality check</label><select id="confirm-delivery-quality"><option value="unknown">Not assessed</option><option value="acceptable">Acceptable</option><option value="issues">Issues found</option></select></div>
             <div class="form-group"><label>Delivery quality notes</label><textarea id="confirm-delivery-quality-notes" maxlength="1000" placeholder="Optional: note damage, shortages, or quality concerns"></textarea></div>
             <div class="form-group"><label>Confirmation notes</label><textarea id="confirm-notes"></textarea></div>`;
@@ -83,16 +85,17 @@
     }
     async showEnterStock() {
         const locationRes = await inventoryApi.options();
+        this.categories = locationRes.categories || []; this.units = locationRes.units || [];
         const warehouses = locationRes.warehouses || [];
         if (!warehouses.length) { ui.showToast('warning', 'No warehouses', 'Create a warehouse before entering stock'); return; }
         const content = `<form id="direct-stock-form">
             <div class="form-group"><label>Warehouse *</label><select id="direct-stock-warehouse" required>${warehouses.map(w => `<option value="${w._id}">${utils.escapeHtml(w.name)}</option>`).join('')}</select></div>
             <div class="form-group"><label>Supplier</label><input type="text" id="direct-stock-supplier" maxlength="160"></div>
             <div id="direct-stock-items"><div class="direct-stock-item grid-4 gap-2 mb-2">
-                <div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>
+                <div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Category *</label><select class="ds-category">${this.categoryOptions('other')}</select></div><div class="form-group"><label>Unit *</label><select class="ds-unit">${this.unitOptions('pieces')}</select></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>
             </div></div>
             <button type="button" class="btn btn-secondary btn-sm" onclick="pageStockOps.addDirectStockRow()">+ Add Item</button>
-            <div class="form-group mt-3"><label>Supplier receipt image *</label><input type="file" id="direct-stock-receipt" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>Required. JPG/JPEG, PNG, or WebP; maximum 1 MB. This receipt will be visible to the cashier.</small></div>
+            <div class="form-group mt-3"><label>Supplier receipt image *</label><input type="file" id="direct-stock-receipt" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>Required. JPG/JPEG, PNG, or WebP; maximum 5 MB. This receipt will be visible to the cashier.</small></div>
         </form>`;
         ui.showModal('Enter Stock Directly', content, '<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.submitDirectStock()">Enter Stock</button>');
         this.bindDirectStockRows();
@@ -101,7 +104,7 @@
         const c = document.getElementById('direct-stock-items');
         if (!c) return;
         const row = document.createElement('div'); row.className = 'direct-stock-item grid-4 gap-2 mb-2';
-        row.innerHTML = '<div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>';
+        row.innerHTML = `<div class="form-group"><label>Code</label><input type="text" class="ds-code"></div><div class="form-group"><label>Name *</label><input type="text" class="ds-name"></div><div class="form-group"><label>Category *</label><select class="ds-category">${this.categoryOptions('other')}</select></div><div class="form-group"><label>Unit *</label><select class="ds-unit">${this.unitOptions('pieces')}</select></div><div class="form-group"><label>Sold as</label><select class="ds-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons *</label><input type="number" class="ds-qty" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Pieces per carton *</label><input type="number" class="ds-qpc" min="0.01" step="0.01"></div><div class="form-group ds-carton-fields hidden"><label>Carton price *</label><input type="number" class="ds-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece</label><input type="number" class="ds-cost" min="0" step="0.01"></div>`;
         c.appendChild(row); this.bindDirectStockRows();
     }
     bindDirectStockRows() {
@@ -128,7 +131,7 @@
             if (!name || !Number.isFinite(qty) || qty <= 0 || (mode === 'cartons' && (!Number.isFinite(qpc) || qpc <= 0 || !Number.isFinite(cartonPrice) || cartonPrice < 0)) || (mode === 'pieces' && (!Number.isFinite(cost) || cost < 0))) {
                 ui.showToast('warning', 'Invalid item', 'Enter a name, quantity, and valid cost for every item'); return;
             }
-            items.push({ itemCode: row.querySelector('.ds-code')?.value.trim().toUpperCase(), itemName: name, category: 'other', unit: 'pieces', quantity: mode === 'pieces' ? qty : undefined, cartons: mode === 'cartons' ? qty : undefined, quantityPerCarton: mode === 'cartons' ? qpc : undefined, cartonPrice: mode === 'cartons' ? cartonPrice : undefined, unitCost: mode === 'pieces' ? cost : undefined });
+            items.push({ itemCode: row.querySelector('.ds-code')?.value.trim().toUpperCase(), itemName: name, category: row.querySelector('.ds-category')?.value || 'other', unit: row.querySelector('.ds-unit')?.value || 'pieces', quantity: mode === 'pieces' ? qty : undefined, cartons: mode === 'cartons' ? qty : undefined, quantityPerCarton: mode === 'cartons' ? qpc : undefined, cartonPrice: mode === 'cartons' ? cartonPrice : undefined, unitCost: mode === 'pieces' ? cost : undefined });
         }
         if (!items.length) { ui.showToast('warning', 'Validation', 'Add at least one item'); return; }
         try {
@@ -140,6 +143,7 @@
     }
     async showCreate() {
         const locationRes = await inventoryApi.options();
+        this.categories = locationRes.categories || []; this.units = locationRes.units || [];
         const locations = [...(locationRes.warehouses || []).map(item => ({ ...item, locationType: 'warehouse' })), ...(locationRes.stores || []).map(item => ({ ...item, locationType: 'store' }))];
         if (!locations.length) { ui.showToast('warning', 'No stock locations', 'Create a store or warehouse first'); return; }
         const content = `
@@ -148,11 +152,11 @@
                     <div class="form-group"><label>Code (leave blank to generate)</label><input type="text" id="s-code"></div>
                     <div class="form-group"><label>Name *</label><input type="text" id="s-name" required></div>
                 </div>
-                <div class="form-group"><label>Item photo</label><input type="file" id="s-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP image; maximum 1 MB.</small></div>
+                <div class="form-group"><label>Item photo</label><input type="file" id="s-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>Optional JPG/JPEG, PNG, or WebP image; maximum 5 MB.</small></div>
                 <div class="form-group"><label>Stock location *</label><select id="s-location" required>${locations.map(location => `<option value="${location.locationType}:${location._id}">${location.locationType === 'store' ? 'Store' : 'Warehouse'}: ${utils.escapeHtml(location.name)}</option>`).join('')}</select></div>
                 <div class="grid-2 gap-3">
-                    <div class="form-group"><label>Category *</label><input type="text" id="s-cat" required placeholder="electronics"></div>
-                    <div class="form-group"><label>Unit *</label><input type="text" id="s-unit" required placeholder="pieces"></div>
+                    <div class="form-group"><label>Category *</label><select id="s-cat" required>${this.categoryOptions('other')}</select></div>
+                    <div class="form-group"><label>Unit *</label><select id="s-unit" required>${this.unitOptions('pieces')}</select></div>
                 </div>
                 <div class="grid-3 gap-3">
                     <div class="form-group"><label>Stock supplied as</label><select id="s-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div>

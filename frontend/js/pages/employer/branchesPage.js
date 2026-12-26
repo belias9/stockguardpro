@@ -149,10 +149,12 @@ class BranchesPage {
     confirmDeactivate(index) {
         const b = this.branches[index];
         if (!b) return;
-        ui.confirm('Deactivate Branch', `Deactivate "${b.name}"?`, async () => {
+        const reason = window.prompt(`Why are you deactivating "${b.name}"?`);
+        if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.');
+        ui.confirm('Deactivate Branch', `Temporarily deactivate "${b.name}"?`, async () => {
             try {
-                const result = await branchesApi.deactivate(b._id);
-                ui.showToast('info', 'Approval requested', result.message || 'The Super Admin must approve this branch deactivation.');
+                await branchesApi.deactivate(b._id, reason.trim());
+                ui.showToast('success', 'Deactivated', 'The branch is temporarily inactive.');
                 this.load();
             } catch (err) {
                 ui.showToast('error', 'Error', err.message);

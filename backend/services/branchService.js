@@ -14,6 +14,8 @@ async function listBranches(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
+    if (isActive === undefined) query.isDeleted = req.query.isDeleted === 'true';
+    else if (req.query.isDeleted !== undefined) query.isDeleted = req.query.isDeleted === 'true';
     if (req.user.role !== 'employer') query._id = { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) };
     if (isActive !== undefined) query.isActive = isActive === 'true';
 
@@ -34,7 +36,7 @@ async function listBranches(req) {
 }
 
 async function getBranch(req, id) {
-    const branch = await Branch.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { _id: { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) } } : {}) })
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, isDeleted: false, ...(req.user.role !== 'employer' ? { _id: { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) } } : {}) })
         .populate('manager', 'firstName lastName email');
 
     if (!branch) throw { status: 404, message: 'Branch not found' };
@@ -145,29 +147,40 @@ async function updateBranch(req, id, data) {
     return branch;
 }
 
-async function deactivateBranch(req, id) {
-    const branch = await Branch.findOne({ _id: id, company: req.user.company });
+async function deactivateBranch(req, id, reason) {
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, isDeleted: false });
     if (!branch) throw { status: 404, message: 'Branch not found' };
-
-    // Check for active users
-    const userCount = await User.countDocuments({
-        branch: branch._id, isActive: true
-    });
-    if (userCount > 0) {
-        throw { status: 400, message: `Cannot deactivate: ${userCount} active user(s) still assigned to this branch` };
-    }
-
     branch.isActive = false;
+    branch.deactivatedAt = new Date();
+    branch.deactivatedBy = req.user._id;
+    branch.deactivationReason = String(reason || '').trim();
     await branch.save();
+    await Warehouse.updateMany(
+        { company: req.user.company, branch: branch._id, isDeleted: false },
+        { $set: { isActive: false, deactivatedAt: new Date(), deactivatedBy: req.user._id, deactivationReason: `Branch deactivated: ${branch.deactivationReason}` } }
+    );
 
     await auditHelper.log(req, {
         action: 'BRANCH_UPDATE',
         entityType: 'Branch',
         entityId: branch._id,
         entityName: branch.name,
-        severity: 'warning'
+        severity: 'warning',
+        changes: { reason: branch.deactivationReason, isActive: false }
     });
 
+    return branch;
+}
+
+async function reactivateBranch(req, id, reason = '') {
+    const branch = await Branch.findOne({ _id: id, company: req.user.company, isDeleted: false });
+    if (!branch) throw { status: 404, message: 'Branch not found' };
+    branch.isActive = true;
+    branch.deactivatedAt = null;
+    branch.deactivatedBy = null;
+    branch.deactivationReason = '';
+    await branch.save();
+    await auditHelper.log(req, { action: 'BRANCH_REACTIVATE', entityType: 'Branch', entityId: branch._id, entityName: branch.name, changes: { reason: String(reason || '').trim(), isActive: true } });
     return branch;
 }
 
@@ -189,4 +202,4 @@ async function assignManager(req, id, managerId) {
     return branch.populate('manager', 'firstName lastName email employeeId activeRoles');
 }
 
-module.exports = { listBranches, getBranch, createBranch, updateBranch, deactivateBranch, assignManager };
+module.exports = { listBranches, getBranch, createBranch, updateBranch, deactivateBranch, reactivateBranch, assignManager };

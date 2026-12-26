@@ -1,5 +1,5 @@
 class InventoryPage {
-    constructor() { this.items = []; this.warehouses = []; this.stores = []; this.filter = {}; }
+    constructor() { this.items = []; this.warehouses = []; this.stores = []; this.categories = []; this.units = []; this.filter = {}; }
     canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true); }
     canSetPrice() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager'); }
 
@@ -31,6 +31,8 @@ class InventoryPage {
             const result = await inventoryApi.options();
             this.warehouses = result.warehouses || [];
             this.stores = result.stores || [];
+            this.categories = result.categories || [];
+            this.units = result.units || [];
         } catch { this.warehouses = []; this.stores = []; }
     }
 
@@ -111,8 +113,8 @@ class InventoryPage {
                     </select>
                 </div>
                 <div class="grid-2 gap-3">
-                    <div class="form-group"><label>Category *</label><input type="text" id="i-cat" required placeholder="electronics"></div>
-                    <div class="form-group"><label>Unit *</label><input type="text" id="i-unit" required placeholder="pieces"></div>
+                    <div class="form-group"><label>Category *</label><select id="i-cat" required>${this.categories.map(c => `<option value="${utils.escapeHtml(c.slug)}">${utils.escapeHtml(c.name)}</option>`).join('')}</select></div>
+                    <div class="form-group"><label>Unit *</label><select id="i-unit" required>${this.units.map(u => `<option value="${utils.escapeHtml(u.name.toLowerCase())}">${utils.escapeHtml(u.name)}${u.abbreviation ? ` (${utils.escapeHtml(u.abbreviation)})` : ''}</option>`).join('')}</select></div>
                 </div>
                 <div class="grid-3 gap-3">
                     <div class="form-group"><label>Stock supplied as</label><select id="i-stock-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div>
@@ -122,7 +124,7 @@ class InventoryPage {
                 <div class="grid-3 gap-3"><div class="form-group hidden" id="i-qpc-field"><label>Pieces per carton *</label><input type="number" id="i-qpc" min="0.01" step="0.01"></div><div class="form-group hidden" id="i-carton-price-field"><label>Purchase price per carton *</label><input type="number" id="i-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece *</label><input type="number" id="i-cost" min="0" step="0.01"></div>
                     ${this.canSetPrice() ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="i-price" min="0" step="0.01"></div>' : ''}</div>
                 <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="0"></div><div class="form-group"><label>Safety stock</label><input type="number" id="i-safety-stock" min="0" value="0"></div></div>
-                <div class="form-group"><label>Take or choose item photo</label><input type="file" id="i-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>
+                <div class="form-group"><label>Take or choose item photo</label><input type="file" id="i-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 5 MB.</small></div>
             </form>
         `;
         const footer = `
@@ -173,7 +175,7 @@ class InventoryPage {
     renderImportPreview() {
         const box=document.getElementById('inventory-import-preview'); const locations=[...this.warehouses.map(w=>({...w,locationType:'warehouse'})),...this.stores.map(s=>({...s,locationType:'store'}))];
         const esc=v=>utils.escapeHtml(String(v??''));
-        box.innerHTML=`<p><strong>${this.importRows.length}</strong> row(s) loaded. Edit values before importing.</p><div class="table-container" style="max-height:420px;overflow:auto"><table><thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th>Qty</th><th>Cost</th><th>Selling</th><th>Cartons</th><th>Pieces/carton</th><th>Carton price</th><th>Location</th></tr></thead><tbody>${this.importRows.map((r,i)=>`<tr data-import-row="${i}"><td><input data-field="itemCode" value="${esc(r.itemcode)}"></td><td><input data-field="name" value="${esc(r.name)}"></td><td><input data-field="category" value="${esc(r.category||'other')}"></td><td><input data-field="unit" value="${esc(r.unit||'pieces')}"></td><td><input data-field="quantity" type="number" step="0.01" value="${esc(r.quantity||'0')}"></td><td><input data-field="unitCost" type="number" step="0.01" value="${esc(r.unitcost||r.cost||'0')}"></td><td><input data-field="sellingPrice" type="number" step="0.01" value="${esc(r.sellingprice||'0')}"></td><td><input data-field="cartons" type="number" step="0.01" value="${esc(r.cartons)}"></td><td><input data-field="quantityPerCarton" type="number" step="0.01" value="${esc(r.quantitypercarton)}"></td><td><input data-field="cartonPrice" type="number" step="0.01" value="${esc(r.cartonprice)}"></td><td><select data-field="location">${locations.map(l=>`<option value="${l.locationType}:${l._id}" ${String(r.locationid||r.warehouseid||r.storeid)===String(l._id)?'selected':''}>${l.locationType}: ${esc(l.name)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>`;
+        box.innerHTML=`<p><strong>${this.importRows.length}</strong> row(s) loaded. Edit values before importing.</p><div class="table-container" style="max-height:420px;overflow:auto"><table><thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th>Qty</th><th>Cost</th><th>Selling</th><th>Cartons</th><th>Pieces/carton</th><th>Carton price</th><th>Location</th></tr></thead><tbody>${this.importRows.map((r,i)=>{const category=String(r.category||'other').toLowerCase(), unit=String(r.unit||'pieces').toLowerCase(); const categories=this.categories.map(c=>`<option value="${esc(c.slug)}" ${c.slug===category?'selected':''}>${esc(c.name)}</option>`).join('')+(!this.categories.some(c=>c.slug===category)?`<option value="${esc(category)}" selected>${esc(category)}</option>`:''); const units=this.units.map(u=>{const value=u.name.toLowerCase();return `<option value="${esc(value)}" ${value===unit?'selected':''}>${esc(u.name)}</option>`}).join('')+(!this.units.some(u=>u.name.toLowerCase()===unit)?`<option value="${esc(unit)}" selected>${esc(unit)}</option>`:''); return `<tr data-import-row="${i}"><td><input data-field="itemCode" value="${esc(r.itemcode)}"></td><td><input data-field="name" value="${esc(r.name)}"></td><td><select data-field="category">${categories}</select></td><td><select data-field="unit">${units}</select></td><td><input data-field="quantity" type="number" step="0.01" value="${esc(r.quantity||'0')}"></td><td><input data-field="unitCost" type="number" step="0.01" value="${esc(r.unitcost||r.cost||'0')}"></td><td><input data-field="sellingPrice" type="number" step="0.01" value="${esc(r.sellingprice||'0')}"></td><td><input data-field="cartons" type="number" step="0.01" value="${esc(r.cartons)}"></td><td><input data-field="quantityPerCarton" type="number" step="0.01" value="${esc(r.quantitypercarton)}"></td><td><input data-field="cartonPrice" type="number" step="0.01" value="${esc(r.cartonprice)}"></td><td><select data-field="location">${locations.map(l=>`<option value="${l.locationType}:${l._id}" ${String(r.locationid||r.warehouseid||r.storeid)===String(l._id)?'selected':''}>${l.locationType}: ${esc(l.name)}</option>`).join('')}</select></td></tr>`;}).join('')}</tbody></table></div>`;
         document.getElementById('inventory-import-submit').disabled=false;
     }
 
@@ -278,7 +280,7 @@ class InventoryPage {
     showImageEdit(index) {
         const item = this.items[index];
         if (!item || !this.canOperateStock()) return;
-        ui.showModal(`Edit image — ${utils.escapeHtml(item.name)}`, `<div class="form-group"><label>Choose a new image</label><input type="file" id="inventory-image-edit" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageInventory.saveImage(${index})">Save image</button></div>`);
+        ui.showModal(`Edit image — ${utils.escapeHtml(item.name)}`, `<div class="form-group"><label>Choose a new image</label><input type="file" id="inventory-image-edit" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 5 MB.</small></div>`, `<div class="flex justify-between"><button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageInventory.saveImage(${index})">Save image</button></div>`);
     }
 
     async saveImage(index) {

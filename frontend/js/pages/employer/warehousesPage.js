@@ -148,10 +148,12 @@ class WarehousesPage {
     confirmDeactivate(index) {
         const w = this.warehouses[index];
         if (!w) return;
-        ui.confirm('Deactivate Warehouse', `Deactivate "${w.name}"?`, async () => {
+        const reason = window.prompt(`Why are you deactivating "${w.name}"?`);
+        if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.');
+        ui.confirm('Deactivate Warehouse', `Temporarily deactivate "${w.name}"?`, async () => {
             try {
-                const result = await warehousesApi.deactivate(w._id);
-                ui.showToast('info', 'Approval requested', result.message || 'The Super Admin must approve this warehouse deactivation.');
+                await warehousesApi.deactivate(w._id, reason.trim());
+                ui.showToast('success', 'Deactivated', 'The warehouse is temporarily inactive.');
                 this.load();
             } catch (err) {
                 ui.showToast('error', 'Error', err.message);

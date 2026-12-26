@@ -1,5 +1,7 @@
 ﻿class ShopBuyerPage {
-    constructor() { this.preRecords = []; this.viewDate = new Date().toISOString().slice(0, 10); }
+    constructor() { this.preRecords = []; this.categories = []; this.units = []; this.viewDate = new Date().toISOString().slice(0, 10); }
+    categoryOptions() { return this.categories.map(c => `<option value="${utils.escapeHtml(c.slug)}">${utils.escapeHtml(c.name)}</option>`).join(''); }
+    unitOptions() { return this.units.map(u => `<option value="${utils.escapeHtml(u.name.toLowerCase())}">${utils.escapeHtml(u.name)}${u.abbreviation ? ` (${utils.escapeHtml(u.abbreviation)})` : ''}</option>`).join(''); }
     async render(container) {
         container.innerHTML = `
             <div class="card">
@@ -33,8 +35,14 @@
     setDate(value) { if (!value) return; this.viewDate = value; this.load(); }
     changeDate(offset) { const date = new Date(`${this.viewDate}T12:00:00`); date.setDate(date.getDate() + offset); this.setDate(date.toISOString().slice(0, 10)); }
     async showCreate() {
-        const whRes = auth.user.role === 'employer' ? await warehousesApi.list({}) : await preRecordApi.options();
+        let whRes;
+        try { whRes = await preRecordApi.options(); }
+        catch { whRes = auth.user.role === 'employer' ? await warehousesApi.list({}) : { warehouses: [] }; }
+        if (!whRes.categories?.length) {
+            try { const inventoryOptions = await inventoryApi.options(); whRes = { ...whRes, categories: inventoryOptions.categories, units: inventoryOptions.units }; } catch {}
+        }
         const whs = whRes.warehouses || [];
+        this.categories = whRes.categories || this.categories; this.units = whRes.units || this.units;
         const content = `
             <form id="sb-form">
                 <div class="form-group"><label>Warehouse *</label><select id="sb-wh" required>${whs.map(w => `<option value="${w._id}">${w.name}</option>`).join('')}</select></div>
@@ -43,7 +51,7 @@
                 <div id="sb-items">
                     <div class="sb-item grid-4 gap-2 mb-2">
                         <div class="form-group"><label>Code</label><input type="text" class="p-code"></div>
-                        <div class="form-group"><label>Name</label><input type="text" class="p-name"></div>
+                        <div class="form-group"><label>Name</label><input type="text" class="p-name"></div><div class="form-group"><label>Category</label><select class="p-category">${this.categoryOptions()}</select></div><div class="form-group"><label>Unit</label><select class="p-unit">${this.unitOptions()}</select></div>
                         <div class="form-group"><label>Sold as</label><select class="p-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div>
                         <div class="form-group"><label>Qty / cartons</label><input type="number" class="p-qty" min="0"></div>
                         <div class="form-group p-carton-fields hidden"><label>Pieces per carton</label><input type="number" class="p-qpc" min="0.01" step="0.01"></div>
@@ -52,7 +60,7 @@
                     </div>
                 </div>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="pageShopBuyer.addRow()">+ Add Item</button>
-                <div class="form-group mt-3"><label>Photograph receipt *</label><input type="file" id="sb-img" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>JPG/JPEG, PNG, or WebP; maximum 1 MB.</small></div>
+                <div class="form-group mt-3"><label>Photograph receipt *</label><input type="file" id="sb-img" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment" required><small>JPG/JPEG, PNG, or WebP; maximum 5 MB.</small></div>
             </form>`;
         const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageShopBuyer.create()">Save</button>`;
         ui.showModal('New Purchase', content, footer);
@@ -62,7 +70,7 @@
         const c = document.getElementById('sb-items');
         const row = document.createElement('div');
         row.className = 'sb-item grid-4 gap-2 mb-2';
-        row.innerHTML = `<div class="form-group"><label>Code (optional)</label><input type="text" class="p-code"></div><div class="form-group"><label>Name</label><input type="text" class="p-name"></div><div class="form-group"><label>Sold as</label><select class="p-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons</label><input type="number" class="p-qty" min="0"></div><div class="form-group p-carton-fields hidden"><label>Pieces per carton</label><input type="number" class="p-qpc" min="0.01" step="0.01"></div><div class="form-group p-carton-fields hidden"><label>Carton price</label><input type="number" class="p-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Piece cost</label><input type="number" class="p-cost" step="0.01"></div>`;
+        row.innerHTML = `<div class="form-group"><label>Code (optional)</label><input type="text" class="p-code"></div><div class="form-group"><label>Name</label><input type="text" class="p-name"></div><div class="form-group"><label>Category</label><select class="p-category">${this.categoryOptions()}</select></div><div class="form-group"><label>Unit</label><select class="p-unit">${this.unitOptions()}</select></div><div class="form-group"><label>Sold as</label><select class="p-mode"><option value="pieces">Pieces</option><option value="cartons">Cartons</option></select></div><div class="form-group"><label>Qty / cartons</label><input type="number" class="p-qty" min="0"></div><div class="form-group p-carton-fields hidden"><label>Pieces per carton</label><input type="number" class="p-qpc" min="0.01" step="0.01"></div><div class="form-group p-carton-fields hidden"><label>Carton price</label><input type="number" class="p-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Piece cost</label><input type="number" class="p-cost" step="0.01"></div>`;
         c.appendChild(row);
         this.bindCartonRows();
     }
@@ -89,7 +97,7 @@
                 const qpc = parseFloat(row.querySelector('.p-qpc')?.value) || 0;
                 const cartonPrice = parseFloat(row.querySelector('.p-carton-price')?.value) || 0;
                 if (mode === 'cartons' && (!qpc || !cartonPrice)) { ui.showToast('warning','Carton details required','Enter pieces per carton and carton price'); return; }
-                items.push({ itemCode: code.toUpperCase(), itemName: name, category: 'other', unit: 'pieces', quantity: mode === 'pieces' ? qty : undefined, cartons: mode === 'cartons' ? qty : undefined, quantityPerCarton: mode === 'cartons' ? qpc : undefined, cartonPrice: mode === 'cartons' ? cartonPrice : undefined, unitCost: cost });
+                items.push({ itemCode: code.toUpperCase(), itemName: name, category: row.querySelector('.p-category')?.value || 'other', unit: row.querySelector('.p-unit')?.value || 'pieces', quantity: mode === 'pieces' ? qty : undefined, cartons: mode === 'cartons' ? qty : undefined, quantityPerCarton: mode === 'cartons' ? qpc : undefined, cartonPrice: mode === 'cartons' ? cartonPrice : undefined, unitCost: cost });
             }
         }
         if (!items.length) { ui.showToast('warning', 'Validation', 'Add at least one item'); return; }

@@ -19,6 +19,43 @@ const notificationService = require('./notificationService');
 const customerService = require('./customerService');
 const ledgerService = require('./ledgerService');
 const CashierSession = require('../models/CashierSession');
+const AccountingEntry = require('../models/AccountingEntry');
+
+async function ensureCreditAccountingEntry(receipt, userId) {
+    if (receipt.paymentMethod !== 'credit') return null;
+    const existing = await AccountingEntry.findOne({
+        company: receipt.company,
+        type: 'credit_sale',
+        reference: receipt.receiptId
+    });
+    if (existing) return existing;
+    const approved = receipt.status === 'finalized';
+    return AccountingEntry.create({
+        company: receipt.company,
+        branch: receipt.branch,
+        type: 'credit_sale',
+        category: 'customer_credit_sale',
+        description: `Credit sale ${receipt.receiptId}`,
+        amount: Number(receipt.totalAmount),
+        date: receipt.createdAt || new Date(),
+        reference: receipt.receiptId,
+        counterparty: receipt.customer?.name || 'Walk-in Customer',
+        createdBy: userId || receipt.createdBy,
+        status: approved ? 'approved' : 'pending',
+        ...(approved ? { approvedBy: userId || receipt.createdBy, approvedAt: receipt.createdAt || new Date() } : {})
+    });
+}
+
+async function clearConfirmedCredit(receipt, user) {
+    if (receipt.paymentMethod !== 'credit') return;
+    receipt.creditStatus = 'cleared';
+    receipt.creditClearedAt = receipt.cashierConfirmation?.confirmedAt || new Date();
+    receipt.creditClearedBy = user?._id || receipt.cashierConfirmation?.confirmedBy || null;
+    await AccountingEntry.updateOne(
+        { company: receipt.company, type: 'credit_sale', reference: receipt.receiptId, status: 'pending' },
+        { $set: { status: 'approved', approvedBy: receipt.creditClearedBy, approvedAt: receipt.creditClearedAt } }
+    );
+}
 
 function calculateConfiguredTax(taxableBase, taxRule) {
     if (!taxRule) return { amount: 0, inclusive: false };
@@ -226,7 +263,14 @@ async function createReceipt(req, data) {
         createdBy: req.user._id
     });
 
+    if (paymentMethod === 'credit') receipt.creditStatus = 'pending_confirmation';
+
     await receipt.save();
+
+    // Keep the credit sale in accounting from the moment the receipt exists.
+    // A draft remains pending until it is finally confirmed; no transaction is
+    // silently discarded if the receipt is later rejected or disputed.
+    await ensureCreditAccountingEntry(receipt, req.user._id);
 
     // Warehouse-originating sale lines require the warehouse controller to
     // prepare/hand over the goods. Keep this notification recipient-scoped;
@@ -358,6 +402,7 @@ async function confirmPayment(req, id, notes) {
             receipt.previousConfirmation = { confirmedByName: `${req.user.firstName} ${req.user.lastName}`, confirmedAt: new Date(), notes: notes || '' };
         }
     }
+    if (isCashier && receipt.paymentMethod === 'credit') await clearConfirmedCredit(receipt, req.user);
     await receipt.save();
     if (isCashier) await require('./ledgerService').postReceipt(receipt);
 
@@ -604,5 +649,5 @@ async function rejectPriceApproval(req, approvalId, reason) {
 module.exports = {
     listReceipts, createReceipt, confirmPayment, requestRefund, approveRefund, confirmRefundReturn,
     disputePayment, cancelReceipt, updateReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval,
-    calculateConfiguredTax
+    calculateConfiguredTax, clearConfirmedCredit
 };

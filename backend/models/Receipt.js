@@ -10,6 +10,7 @@ const PAYMENT_STATUS = ['pending', 'confirmed', 'disputed'];
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money', 'credit', 'mixed'];
 const RECEIPT_STATUS = ['draft', 'finalized', 'cancelled', 'refunded'];
 const WITHDRAWAL_STATUS = ['not_required', 'pending', 'approved', 'dispatched', 'completed', 'failed'];
+const CREDIT_STATUS = ['not_applicable', 'pending_confirmation', 'cleared'];
 
 const receiptSchema = new mongoose.Schema({
     // ============ Tenant ============
@@ -97,6 +98,11 @@ const receiptSchema = new mongoose.Schema({
         disputeReason: { type: String, default: null }
     },
     requiresCashierReconfirmation: { type: Boolean, default: false, index: true },
+    // Credit sales remain pending on the customer's account until the cashier
+    // confirms the receipt. The accounting history is never removed.
+    creditStatus: { type: String, enum: CREDIT_STATUS, default: 'not_applicable', index: true },
+    creditClearedAt: { type: Date, default: null },
+    creditClearedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     previousConfirmation: {
         confirmedByName: { type: String, default: null },
         confirmedAt: { type: Date, default: null },
@@ -110,7 +116,7 @@ const receiptSchema = new mongoose.Schema({
         email: { type: String, default: '' },
         customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', default: null }
     },
-    receiptImage: { type: String, default: null, maxlength: 1100000 },
+    receiptImage: { type: String, default: null, maxlength: 8000000 },
 
     // ============ Seller ============
     soldBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -279,6 +285,8 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         refundWorkflow: this.refundWorkflow,
         paymentStatus: this.paymentStatus,
         paymentMethod: this.paymentMethod,
+        creditStatus: this.creditStatus,
+        creditClearedAt: this.creditClearedAt,
         subtotal: this.subtotal,
         totalDiscount: this.totalDiscount,
         totalTax: this.totalTax,

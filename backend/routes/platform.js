@@ -32,6 +32,7 @@ const { clearPlatformNameCache } = require('../services/platformBrandingService'
 const { getPaymentProviderStatus, hasConfiguredProvider } = require('../services/paymentProviderStatus');
 const TutorialVideo = require('../models/TutorialVideo');
 const PlatformApproval = require('../models/PlatformApproval');
+const { archiveLocation } = require('../services/locationLifecycleService');
 
 const PLATFORM_ROLES = ['super_admin', 'operations_admin', 'billing_manager', 'support_agent', 'technical_admin', 'auditor'];
 const pageArgs = query => ({ page: Math.max(1, Number.parseInt(query.page, 10) || 1), limit: Math.min(100, Math.max(1, Number.parseInt(query.limit, 10) || 25)) });
@@ -141,18 +142,34 @@ router.post('/approvals/:id/decision', platformRole('super_admin'), async (req, 
         if (!approval) return res.status(404).json({ success: false, error: 'Pending approval not found' });
         if (decision === 'approve') {
             if (approval.requestType === 'branch_deactivation') {
-                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isActive: true });
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false, isActive: true });
                 if (!branch) return res.status(409).json({ success: false, error: 'Branch is already inactive or unavailable' });
-                const activeUsers = await User.countDocuments({ company: approval.company, branch: branch._id, isActive: true });
-                if (activeUsers) return res.status(409).json({ success: false, error: `Move or deactivate ${activeUsers} active employee(s) before approving this branch deactivation` });
                 branch.isActive = false; await branch.save();
             } else if (approval.requestType === 'warehouse_deactivation') {
-                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isActive: true });
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false, isActive: true });
                 if (!warehouse) return res.status(409).json({ success: false, error: 'Warehouse is already inactive or unavailable' });
-                const Inventory = require('../models/Inventory');
-                const stock = await Inventory.countDocuments({ warehouse: warehouse._id, isActive: true, quantity: { $gt: 0 } });
-                if (stock) return res.status(409).json({ success: false, error: `Move ${stock} stocked item(s) before approving this warehouse deactivation` });
                 warehouse.isActive = false; await warehouse.save();
+            } else if (approval.requestType === 'branch_deletion') {
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false });
+                if (!branch) return res.status(409).json({ success: false, error: 'Branch is already deleted or unavailable' });
+                branch.isActive = false; branch.isDeleted = true; branch.deletedAt = new Date(); branch.deletionReason = approval.requestReason || approval.decisionReason || ''; await branch.save();
+                const branchWarehouses = await Warehouse.find({ company: approval.company, branch: branch._id, isDeleted: false });
+                for (const warehouse of branchWarehouses) { warehouse.isActive = false; warehouse.isDeleted = true; warehouse.deletedAt = new Date(); warehouse.deletionReason = branch.deletionReason; await warehouse.save(); await archiveLocation(warehouse, 'Warehouse'); }
+                await archiveLocation(branch, 'Branch');
+            } else if (approval.requestType === 'warehouse_deletion') {
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false });
+                if (!warehouse) return res.status(409).json({ success: false, error: 'Warehouse is already deleted or unavailable' });
+                warehouse.isActive = false; warehouse.isDeleted = true; warehouse.deletedAt = new Date(); warehouse.deletionReason = approval.requestReason || approval.decisionReason || ''; await warehouse.save(); await archiveLocation(warehouse, 'Warehouse');
+            } else if (approval.requestType === 'branch_restore') {
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: true });
+                if (!branch) return res.status(409).json({ success: false, error: 'Deleted branch is unavailable for restoration' });
+                branch.isDeleted = false; branch.isActive = true; branch.deletedAt = null; branch.deletionReason = ''; await branch.save();
+            } else if (approval.requestType === 'warehouse_restore') {
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: true });
+                if (!warehouse) return res.status(409).json({ success: false, error: 'Deleted warehouse is unavailable for restoration' });
+                const branch = await Branch.findOne({ _id: warehouse.branch, company: approval.company, isDeleted: false, isActive: true });
+                if (!branch) return res.status(409).json({ success: false, error: 'Restore the warehouse branch first' });
+                warehouse.isDeleted = false; warehouse.isActive = true; warehouse.deletedAt = null; warehouse.deletionReason = ''; await warehouse.save();
             } else if (approval.requestType === 'employer_password_change') {
                 const user = await User.findOne({ _id: approval.targetId, company: approval.company, role: 'employer' }).select('+password');
                 if (!user || !approval.passwordHash) return res.status(409).json({ success: false, error: 'Employer password request is invalid' });

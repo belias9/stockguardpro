@@ -30,6 +30,8 @@ async function listWarehouses(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
+    if (isActive === undefined) query.isDeleted = req.query.isDeleted === 'true';
+    else if (req.query.isDeleted !== undefined) query.isDeleted = req.query.isDeleted === 'true';
     let scopedBranch = null;
     if (req.user.role !== 'employer') scopedBranch = req.user.branch;
     else scopedBranch = req.branch || branchId || null;
@@ -56,7 +58,7 @@ async function listWarehouses(req) {
 }
 
 async function getWarehouse(req, id) {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, ...(req.user.role !== 'employer' ? { $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] } : {}) })
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false, ...(req.user.role !== 'employer' ? { $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] } : {}) })
         .populate('branch', 'name code type')
         .populate('manager', 'firstName lastName email');
 
@@ -180,19 +182,13 @@ async function updateWarehouse(req, id, data) {
     return warehouse;
 }
 
-async function deactivateWarehouse(req, id) {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company });
+async function deactivateWarehouse(req, id, reason) {
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false });
     if (!warehouse) throw { status: 404, message: 'Warehouse not found' };
-
-    // Check for inventory
-    const itemCount = await Inventory.countDocuments({
-        warehouse: warehouse._id, isActive: true, quantity: { $gt: 0 }
-    });
-    if (itemCount > 0) {
-        throw { status: 400, message: `Cannot deactivate: ${itemCount} item(s) still have stock in this warehouse` };
-    }
-
     warehouse.isActive = false;
+    warehouse.deactivatedAt = new Date();
+    warehouse.deactivatedBy = req.user._id;
+    warehouse.deactivationReason = String(reason || '').trim();
     await warehouse.save();
 
     await auditHelper.log(req, {
@@ -200,9 +196,22 @@ async function deactivateWarehouse(req, id) {
         entityType: 'Warehouse',
         entityId: warehouse._id,
         entityName: warehouse.name,
-        severity: 'warning'
+        severity: 'warning',
+        changes: { reason: warehouse.deactivationReason, isActive: false }
     });
 
+    return warehouse;
+}
+
+async function reactivateWarehouse(req, id, reason = '') {
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false });
+    if (!warehouse) throw { status: 404, message: 'Warehouse not found' };
+    warehouse.isActive = true;
+    warehouse.deactivatedAt = null;
+    warehouse.deactivatedBy = null;
+    warehouse.deactivationReason = '';
+    await warehouse.save();
+    await auditHelper.log(req, { action: 'WAREHOUSE_REACTIVATE', entityType: 'Warehouse', entityId: warehouse._id, entityName: warehouse.name, changes: { reason: String(reason || '').trim(), isActive: true } });
     return warehouse;
 }
 
@@ -218,4 +227,4 @@ async function assignManager(req, id, managerId) {
     return warehouse.populate([{ path: 'branch', select: 'name code' }, { path: 'manager', select: 'firstName lastName email employeeId activeRoles' }]);
 }
 
-module.exports = { listWarehouses, getWarehouse, createWarehouse, updateWarehouse, deactivateWarehouse, assignManager, warehouseServesBranch, validateServedBranches };
+module.exports = { listWarehouses, getWarehouse, createWarehouse, updateWarehouse, deactivateWarehouse, reactivateWarehouse, assignManager, warehouseServesBranch, validateServedBranches };

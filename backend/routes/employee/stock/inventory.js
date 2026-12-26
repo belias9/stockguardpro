@@ -11,6 +11,7 @@ const Warehouse = require('../../../models/Warehouse');
 const Store = require('../../../models/Store');
 const ManagementApproval = require('../../../models/ManagementApproval');
 const Company = require('../../../models/company');
+const Customization = require('../../../models/Customization');
 
 router.use(protect);
 
@@ -136,7 +137,8 @@ router.get('/options', authorizeFunction('stock', 'manager'), async (req, res, n
         }
         const warehouses = await Warehouse.find(scope).populate('branch', 'name code').populate('servedBranches', 'name code').select('_id name code branch isCentral servedBranches').sort({ name: 1 });
         const stores = await Store.find(scope).select('_id name code branch').sort({ name: 1 });
-        res.json({ success: true, warehouses, stores });
+        const customization = await Customization.getForCompany(req.user.company);
+        res.json({ success: true, warehouses, stores, categories: customization.categories.filter(c => c.isActive !== false), units: customization.units.filter(u => u.isActive !== false) });
     } catch (err) { next(err); }
 });
 

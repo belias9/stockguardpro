@@ -94,6 +94,16 @@ router.put('/:id', authorize('employer'), async (req, res, next) => {
     }
 });
 
+router.put('/:id/deactivate', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deactivation reason of at least 5 characters is required')], validate, async (req, res, next) => {
+    try { res.json({ success: true, warehouse: await warehouseService.deactivateWarehouse(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/reactivate', authorize('employer'), async (req, res, next) => {
+    try { res.json({ success: true, warehouse: await warehouseService.reactivateWarehouse(req, req.params.id, req.body.reason) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.put('/:id/manager-assignment', async (req, res, next) => {
     try {
         if (!req.body.managerId) return res.status(400).json({ success: false, error: 'managerId is required' });
@@ -109,19 +119,31 @@ router.put('/:id/manager-assignment', async (req, res, next) => {
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.delete('/:id', authorize('employer'), async (req, res, next) => {
+router.delete('/:id', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deletion reason of at least 5 characters is required')], validate, async (req, res, next) => {
     try {
         const Warehouse = require('../../models/Warehouse');
-        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isActive: true }).select('_id name branch');
+        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isDeleted: false }).select('_id name branch isActive');
         if (!warehouse) return res.status(404).json({ success: false, error: 'Active warehouse not found' });
-        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'warehouse_deactivation', targetId: warehouse._id, status: 'pending' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'warehouse_deletion', targetId: warehouse._id, status: 'pending' });
         if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Warehouse deactivation is already awaiting Super Admin approval.' });
-        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'warehouse_deactivation', targetId: warehouse._id, targetType: 'Warehouse' });
-        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Warehouse deactivation submitted for Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'warehouse_deletion', targetId: warehouse._id, targetType: 'Warehouse', requestReason: String(req.body.reason).trim() });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Warehouse deletion submitted for Super Admin approval.' });
     } catch (err) {
         if (err.status) return res.status(err.status).json({ success: false, error: err.message });
         next(err);
     }
+});
+
+router.post('/:id/restore-request', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A restoration reason of at least 5 characters is required')], validate, async (req, res, next) => {
+    try {
+        const Warehouse = require('../../models/Warehouse');
+        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isDeleted: true }).select('_id name');
+        if (!warehouse) return res.status(404).json({ success: false, error: 'Deleted warehouse not found' });
+        const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'warehouse_restore', targetId: warehouse._id, status: 'pending' });
+        if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Warehouse restoration is already awaiting Super Admin approval.' });
+        const approval = await PlatformApproval.create({ company: req.user.company, requestedBy: req.user._id, requestType: 'warehouse_restore', targetId: warehouse._id, targetType: 'Warehouse', requestReason: String(req.body.reason).trim() });
+        res.status(202).json({ success: true, pendingApproval: true, approval, message: 'Warehouse restoration submitted for Super Admin approval.' });
+    } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
 module.exports = router;

@@ -4,12 +4,14 @@ const { body, validationResult } = require('express-validator');
 const { protect, authorizeFunction, authorizeMainStock } = require('../../../middleware/auth');
 const preRecordService = require('../../../services/preRecordService');
 const Warehouse = require('../../../models/Warehouse');
+const Customization = require('../../../models/Customization');
 
 router.use(protect);
 router.get('/options', authorizeFunction('shop_buyer', 'manager'), async (req, res, next) => {
     try {
         const warehouses = await Warehouse.find({ company: req.user.company, isActive: true, $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] }).populate('branch', 'name code').select('_id name code branch isCentral servedBranches').sort({ name: 1 });
-        res.json({ success: true, warehouses });
+        const customization = await Customization.getForCompany(req.user.company);
+        res.json({ success: true, warehouses, categories: customization.categories.filter(c => c.isActive !== false), units: customization.units.filter(u => u.isActive !== false) });
     } catch (err) { next(err); }
 });
 const validate = (req, res, next) => {

@@ -103,7 +103,7 @@ class ApiClient {
     post(url, body) { return this.request(url, { method: 'POST', body }); }
     put(url, body) { return this.request(url, { method: 'PUT', body }); }
     patch(url, body) { return this.request(url, { method: 'PATCH', body }); }
-    del(url) { return this.request(url, { method: 'DELETE' }); }
+    del(url, body) { return this.request(url, { method: 'DELETE', body }); }
 }
 
 function qs(params = {}) {

@@ -1,4 +1,6 @@
-const MAX_IMAGE_BYTES = 1024 * 1024;
+// Five megabytes is large enough for clear supplier receipts and product
+// photos while still keeping base64 request sizes bounded.
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const DATA_IMAGE_PATTERN = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/i;
 
 function dataImageBytes(value) {

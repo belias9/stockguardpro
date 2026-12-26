@@ -115,7 +115,7 @@ async function createPreRecord(req, data) {
         throw { status: 400, message: 'Receipt image is required' };
     }
     if (!validImageReference(receiptImageUrl)) {
-        throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 1 MB' };
+        throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 5 MB' };
     }
 
     if (!warehouseId) {
@@ -263,7 +263,7 @@ async function updatePreRecord(req, id, data) {
         pr.items = updatedItems;
     }
     if (data.receiptImageUrl) {
-        if (!validImageReference(data.receiptImageUrl)) throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 1 MB' };
+        if (!validImageReference(data.receiptImageUrl)) throw { status: 400, message: 'Receipt image must be an HTTPS link or JPEG/PNG/WebP file under 5 MB' };
         pr.receiptImageUrl = data.receiptImageUrl;
     }
     if (data.supplier) pr.supplier = data.supplier;
@@ -307,7 +307,7 @@ async function confirmPreRecord(req, id, { notes = '', itemImages = [], delivery
     for (const image of itemImages) {
         const index = Number(image?.index);
         if (!Number.isInteger(index) || index < 0 || index >= pr.items.length || imageByIndex.has(index) || !image?.imageUrl || !validImageReference(image.imageUrl)) {
-            throw { status: 400, message: 'Each item photo must match an item and be a valid JPEG/PNG/WebP image under 1 MB' };
+            throw { status: 400, message: 'Each item photo must match an item and be a valid JPEG/PNG/WebP image under 5 MB' };
         }
         imageByIndex.set(index, image.imageUrl);
     }
