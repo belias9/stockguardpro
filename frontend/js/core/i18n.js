@@ -1,6 +1,6 @@
 /* StockGuardPro UI internationalization. Business logic remains language-neutral. */
 const i18n = {
-    language: 'en', supportedLanguages: ['en', 'fr'], _observer: null,
+    language: 'en', supportedLanguages: ['en', 'fr'], _observer: null, _originalText: new WeakMap(),
     dictionaries: {
         en: { translate: 'Translate', english: 'English', french: 'French', printReceipt: 'Print Receipt', 'menu.ai_employer': 'AI General Manager', 'menu.ai_employee': 'AI Assistant' },
         fr: { translate: 'Traduire', english: 'Anglais', french: 'Français', printReceipt: 'Imprimer le reçu', 'menu.ai_employer': 'Directeur général IA', 'menu.ai_employee': 'Assistant IA' }
@@ -34,7 +34,7 @@ const i18n = {
         const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
         nodes.forEach(node => {
             const parent = node.parentElement; if (!parent || ['SCRIPT','STYLE','TEXTAREA','OPTION'].includes(parent.tagName) || parent.closest('[data-i18n-ignore], [data-i18n]')) return;
-            const original = node.hasAttribute('data-i18n-original-text') ? node.getAttribute('data-i18n-original-text') : node.nodeValue; if (!node.hasAttribute('data-i18n-original-text')) node.setAttribute('data-i18n-original-text', original);
+            const original = this._originalText.has(node) ? this._originalText.get(node) : node.nodeValue; if (!this._originalText.has(node)) this._originalText.set(node, original);
             const trimmed = this._normalise(original); if (!trimmed) return;
             const translated = phraseMap[trimmed] || (this.language === 'en' ? trimmed : this.t(trimmed));
             if (translated !== trimmed) node.nodeValue = node.nodeValue.replace(this._normalise(node.nodeValue), translated); else if (this.language === 'en') node.nodeValue = original;
