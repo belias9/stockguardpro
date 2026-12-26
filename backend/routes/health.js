@@ -9,6 +9,7 @@ const ENV = require('../config/environment');
 const { features: runtimeFeatures } = require('../config/featureAvailability');
 const { protectPlatform, platformPermission } = require('../middleware/platformAuth');
 const { getPaymentProviderStatus, hasConfiguredProvider } = require('../services/paymentProviderStatus');
+const appVersion = require('../config/version');
 
 const DB_STATES = {
     0: 'disconnected',
@@ -30,7 +31,7 @@ router.get('/', async (req, res) => {
     res.status(healthy ? 200 : 503).json({
         status: healthy ? 'OK' : 'DEGRADED',
         timestamp: new Date().toISOString(),
-        version: '1.0.0',
+        version: appVersion,
         environment: {
             mode: ENV.mode,
             nodeEnv: process.env.NODE_ENV || 'development',

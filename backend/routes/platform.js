@@ -30,6 +30,9 @@ const { authLimiter } = require('../middleware/ratelimiter');
 const { AI_SERVICE_CATALOG, AI_SERVICE_KEYS } = require('../services/ai/planServiceCatalog');
 const { clearPlatformNameCache } = require('../services/platformBrandingService');
 const { getPaymentProviderStatus, hasConfiguredProvider } = require('../services/paymentProviderStatus');
+const SoftwareRelease = require('../models/SoftwareRelease');
+const ReleaseAssignment = require('../models/ReleaseAssignment');
+const softwareReleaseService = require('../services/softwareReleaseService');
 const TutorialVideo = require('../models/TutorialVideo');
 const PlatformApproval = require('../models/PlatformApproval');
 const { archiveLocation } = require('../services/locationLifecycleService');
@@ -98,6 +101,54 @@ router.get('/tutorial-videos', async (req, res, next) => {
 });
 
 router.use(protectPlatform);
+
+// Software release control. Release publication and company assignment are
+// intentionally restricted to the platform Super Admin.
+router.get('/software-releases', platformRole('super_admin'), async (req, res, next) => {
+    try {
+        const releases = await SoftwareRelease.find().populate('createdBy', 'name email').populate('approvedBy', 'name email').sort({ createdAt: -1 }).limit(200).lean();
+        const counts = await ReleaseAssignment.aggregate([{ $group: { _id: { release: '$release', status: '$status' }, count: { $sum: 1 } } }]);
+        const byRelease = new Map(); counts.forEach(row => { const key = String(row._id.release); const value = byRelease.get(key) || {}; value[row._id.status] = row.count; byRelease.set(key, value); });
+        res.json({ success: true, releases: releases.map(release => ({ ...release, assignmentCounts: byRelease.get(String(release._id)) || {} })) });
+    } catch (error) { next(error); }
+});
+
+router.post('/software-releases', platformRole('super_admin'), async (req, res, next) => {
+    try {
+        const required = ['releaseId', 'version', 'packageName', 'packageUrl', 'manifestUrl', 'signatureUrl', 'packageSha256'];
+        if (required.some(key => !String(req.body[key] || '').trim())) return res.status(400).json({ success: false, error: 'Release ID, version, artifact URLs, and SHA-256 hashes are required' });
+        const release = await softwareReleaseService.createRelease(req.body, req.platformAdmin._id);
+        await audit(req, { action: 'SOFTWARE_RELEASE_CREATED', targetType: 'system', targetId: String(release._id), metadata: { releaseId: release.releaseId, version: release.version, channel: release.channel } });
+        res.status(201).json({ success: true, release });
+    } catch (error) { if (error.code === 11000) return res.status(409).json({ success: false, error: 'Release ID already exists' }); if (error.name === 'ValidationError') return res.status(400).json({ success: false, error: error.message }); next(error); }
+});
+
+router.post('/software-releases/:id/approve', platformRole('super_admin'), async (req, res, next) => {
+    try { const release = await softwareReleaseService.approveRelease(req.params.id, req.platformAdmin._id); await audit(req, { action: 'SOFTWARE_RELEASE_APPROVED', targetType: 'system', targetId: String(release._id), metadata: { releaseId: release.releaseId, version: release.version } }); res.json({ success: true, release }); }
+    catch (error) { if (error.status) return res.status(error.status).json({ success: false, error: error.message }); next(error); }
+});
+
+router.post('/software-releases/:id/assign', platformRole('super_admin'), async (req, res, next) => {
+    try { const assignments = await softwareReleaseService.assignRelease(req.params.id, req.body.companyIds, req.platformAdmin._id, req.body.scheduledAt); await audit(req, { action: 'SOFTWARE_RELEASE_ASSIGNED', targetType: 'system', targetId: String(req.params.id), metadata: { companyCount: assignments.length, companyIds: assignments.map(item => String(item.company)) } }); res.json({ success: true, assignments }); }
+    catch (error) { if (error.status) return res.status(error.status).json({ success: false, error: error.message }); next(error); }
+});
+
+router.get('/software-releases/:id/assignments', platformRole('super_admin'), async (req, res, next) => {
+    try { const assignments = await ReleaseAssignment.find({ release: req.params.id }).populate('company', 'name email').sort({ createdAt: -1 }).lean(); res.json({ success: true, assignments }); }
+    catch (error) { next(error); }
+});
+
+router.post('/software-releases/:id/:action', platformRole('super_admin'), async (req, res, next) => {
+    try {
+        if (!['pause', 'cancel'].includes(req.params.action)) return res.status(400).json({ success: false, error: 'Unsupported release action' });
+        const status = req.params.action === 'pause' ? 'paused' : 'cancelled';
+        const release = await SoftwareRelease.findOneAndUpdate({ _id: req.params.id, status: { $in: ['draft', 'approved', 'paused'] } }, { $set: { status, ...(status === 'paused' ? { pausedAt: new Date() } : { cancelledAt: new Date() }) } }, { new: true });
+        if (!release) return res.status(404).json({ success: false, error: 'Release not found or cannot be changed' });
+        await ReleaseAssignment.updateMany({ release: release._id, status: { $in: ['pending', 'scheduled', 'paused'] } }, { $set: { status } });
+        await audit(req, { action: `SOFTWARE_RELEASE_${status.toUpperCase()}`, targetType: 'system', targetId: String(release._id), metadata: { releaseId: release.releaseId } });
+        res.json({ success: true, release });
+    } catch (error) { next(error); }
+});
 
 router.get('/tutorial-videos/manage', platformPermission('settings.read', 'settings.manage'), async (req, res, next) => {
     try { res.json({ success: true, videos: await TutorialVideo.find({}).sort({ role: 1 }).lean() }); } catch (err) { next(err); }

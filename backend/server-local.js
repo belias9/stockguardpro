@@ -3,7 +3,7 @@
  * Runs on a local PC at each branch.
  * Same code as cloud, but APP_MODE=local.
  */
-require('dotenv').config();
+require('dotenv').config({ path: process.env.STOCKGUARD_ENV_FILE || undefined });
 process.env.APP_MODE = 'local';
 
 const ENV = require('./config/environment');

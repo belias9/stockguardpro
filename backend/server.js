@@ -203,6 +203,7 @@ app.use('/api/support', require('./routes/shared/support'));
 app.use('/api/customers', require('./routes/shared/customers'));
 app.use('/api/dashboard', require('./routes/shared/dashboard'));
 app.use('/api/sync', require('./routes/shared/sync'));
+app.use('/api/updates', require('./routes/shared/updates'));
 app.use('/api/company', require('./routes/shared/company'));
 app.use('/api/shareholder-invitations', require('./routes/shared/shareholderInvitations'));
 app.use('/api/subscription', require('./routes/shared/subscription'));
