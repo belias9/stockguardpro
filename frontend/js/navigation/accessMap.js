@@ -16,7 +16,7 @@
             if (auth.user.isPrimaryEmployer !== false) return true;
             const scopes = auth.user.employerPermissions || [];
             const required = {
-            dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', 'manager-approvals': 'operations', sales: 'operations', cashier: 'operations', 'cashier-log': 'operations', 'stock-log': 'inventory', 'stock-ops': 'inventory', receipts: 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', leave: 'workforce', salary: 'workforce', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', support: 'communications', customers: 'analytics', suppliers: 'accounting', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
+            dashboard: 'analytics', tutorial: 'analytics', ai: 'analytics', inventory: 'inventory', 'inventory-mode': 'inventory', withdrawals: 'operations', 'manager-approvals': 'operations', sales: 'operations', cashier: 'operations', 'cashier-log': 'operations', 'stock-log': 'inventory', 'stock-ops': 'inventory', receipts: 'operations', 'receipt-service': 'operations', 'unserved-receipts': 'operations', 'low-stock': 'inventory', 'shop-buyer': 'operations', attendance: 'workforce', leave: 'workforce', salary: 'workforce', users: 'people', permissions: 'people', applicants: 'people', messages: 'communications', support: 'communications', customers: 'analytics', suppliers: 'accounting', audit: 'analytics', reports: 'analytics', 'end-of-day': 'analytics', settings: 'administration', policies: 'administration', accounting: 'accounting', stores: 'administration', archive: 'administration', subscription: 'administration', governance: 'governance'
             };
             return scopes.includes(required[page]);
         }
@@ -24,7 +24,7 @@
         // Shared pages (all employees)
         const shared = [
             'dashboard', 'ai', 'attendance', 'leave', 'salary', 'messages', 'support', 'tutorial',
-            'browse-inventory', 'settings', 'policies'
+            'browse-inventory', 'settings', 'policies', 'receipt-service'
         ];
         if (shared.includes(page)) return true;
         const grants = auth.user.delegatedPermissions || [];
@@ -33,6 +33,7 @@
 
         // Function-specific pages
         const map = {
+            'unserved-receipts': fn.includes('manager'),
             // Stock
             'stock-ops': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),
             'inventory': fn.includes('stock') || fn.includes('main_stock') || fn.includes('manager') || auth.user.delegatedPermissions?.some(p=>p.enabled&&p.key==='inventory.adjust'),

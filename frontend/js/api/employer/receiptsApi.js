@@ -1,5 +1,10 @@
 ﻿const receiptsApi = {
     list: (params) => api.get(`/receipts?${qs(params)}`),
+    serviceQueue: params => api.get(`/receipts/service-queue?${qs(params || {})}`),
+    eligibleServers: id => api.get(`/receipts/${id}/eligible-servers`),
+    assignServer: (id, employeeId) => api.put(`/receipts/${id}/assign-server`, { employeeId }),
+    markServed: id => api.put(`/receipts/${id}/mark-served`, {}),
+    recordPickup: (id, collectedByName) => api.put(`/receipts/${id}/record-pickup`, { collectedByName }),
     get: (id) => api.get(`/receipts/${id}`),
     create: (data) => api.post('/receipts', data),
     update: (id, data) => api.put(`/receipts/${id}`, data),

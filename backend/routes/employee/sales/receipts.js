@@ -29,6 +29,32 @@ router.get('/', authorizeTask('receipts.create', 'sales', 'manager', 'cashier'),
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+// Receipt serving queue is visible to every authenticated company user.
+router.get('/service-queue', async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.listReceiptService(req)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.get('/:id/eligible-servers', async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.listReceiptServers(req, req.params.id)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/assign-server', [body('employeeId').isMongoId().withMessage('Choose an employee')], validate, async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.assignReceiptServer(req, req.params.id, req.body.employeeId)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/mark-served', async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.markReceiptServed(req, req.params.id)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.put('/:id/record-pickup', [body('collectedByName').trim().isLength({ min: 2, max: 120 }).withMessage('Enter the name of the person who collected the items')], validate, async (req, res, next) => {
+    try { res.json({ success: true, ...(await receiptService.recordReceiptPickup(req, req.params.id, req.body.collectedByName)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 // POST — Sales, Manager, Employer
 router.post('/', authorizeTask('receipts.create', 'sales', 'manager'), [
     body('items').isArray({ min: 1 }).withMessage('At least one item'),

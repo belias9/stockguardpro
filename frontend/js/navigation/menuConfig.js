@@ -17,6 +17,8 @@
             { page: 'withdrawals', icon: 'fa-dolly', label: 'Withdrawals' },
             { page: 'manager-approvals', icon: 'fa-check-circle', label: 'Approvals' },
             { page: 'receipts', icon: 'fa-receipt', label: 'Receipts' },
+            { page: 'receipt-service', icon: 'fa-concierge-bell', label: 'Receipt Serving' },
+            { page: 'unserved-receipts', icon: 'fa-clipboard-list', label: 'Unserved Receipts' },
             { page: 'cashier-log', icon: 'fa-book', label: 'Cashier Log' },
             { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },
             { page: 'low-stock', icon: 'fa-exclamation-triangle', label: 'Low Stock' }
@@ -55,7 +57,8 @@
         base: [
             { label: 'Main', items: [
                 { page: 'dashboard', icon: 'fa-tachometer-alt', label: 'Dashboard' },
-                { page: 'tutorial', icon: 'fa-chalkboard-teacher', label: 'Workflow Tutorial' }
+                { page: 'tutorial', icon: 'fa-chalkboard-teacher', label: 'Workflow Tutorial' },
+                { page: 'receipt-service', icon: 'fa-concierge-bell', label: 'Receipt Serving' }
             ]},
         ],
         functionMenus: {
@@ -81,6 +84,7 @@
                     { page: 'manager-approvals', icon: 'fa-check-circle', label: 'Approvals' },
                     { page: 'inventory', icon: 'fa-boxes', label: 'Branch Inventory' },
                     { page: 'receipts', icon: 'fa-receipt', label: 'Branch Receipts' },
+                    { page: 'unserved-receipts', icon: 'fa-clipboard-list', label: 'Unserved Receipts' },
                     { page: 'cashier', icon: 'fa-money-bill', label: 'Confirm Payments' },
                     { page: 'cashier-log', icon: 'fa-book', label: 'Cashier Log' },
                     { page: 'stock-log', icon: 'fa-history', label: 'Stock Log' },

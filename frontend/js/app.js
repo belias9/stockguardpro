@@ -440,6 +440,8 @@ class StockGuardProApp {
     router.register('messages', pageMessages);
     router.register('support', pageSupport);
     router.register('settings', pageSettings);
+    router.register('receipt-service', pageReceiptService);
+    router.register('unserved-receipts', pageUnservedReceipts);
     router.register('cashier-log', pageCashierLog);
     router.register('stock-log', pageStockLog);
     router.register('counting', pageCounting);

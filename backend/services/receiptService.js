@@ -46,6 +46,29 @@ async function ensureCreditAccountingEntry(receipt, userId) {
     });
 }
 
+async function notifyReceiptWarehousePickup(receipt) {
+    const warehouseIds = [...new Set((receipt.items || []).filter(item => item.originWarehouse).map(item => String(item.originWarehouse)))];
+    if (!warehouseIds.length) return;
+    const warehouses = await Warehouse.find({ _id: { $in: warehouseIds }, company: receipt.company }).select('_id manager').lean();
+    const managers = warehouses.map(warehouse => warehouse.manager).filter(Boolean);
+    const assigned = await User.find({ company: receipt.company, isActive: true, $or: [
+        { _id: { $in: managers } },
+        { assignedWarehouses: { $in: warehouseIds } },
+        { activeRoles: 'main_stock' }
+    ] }).select('_id').lean();
+    const recipientIds = [...new Set(assigned.map(user => String(user._id)))];
+    if (recipientIds.length) await notificationService.notifyUsers({
+        company: receipt.company,
+        userIds: recipientIds,
+        type: 'warehouse_dispatch_required',
+        title: 'Prepare receipt items for pickup',
+        message: `Receipt ${receipt.receiptId} includes items from your warehouse. Prepare them for pickup, then record the collector's name in Receipt Serving.`,
+        page: 'receipt-service',
+        entityType: 'Receipt',
+        entityId: receipt._id
+    });
+}
+
 async function clearConfirmedCredit(receipt, user) {
     if (receipt.paymentMethod !== 'credit') return;
     receipt.creditStatus = 'cleared';
@@ -107,6 +130,178 @@ async function listReceipts(req) {
         page: parseInt(page),
         pages: Math.ceil(total / parseInt(limit))
     };
+}
+
+function receiptServiceQuery(req, receiptId) {
+    const query = { _id: receiptId, company: req.user.company };
+    if (req.user.role !== 'employer') query.branch = req.branch || req.user.branch;
+    else if (req.branch) query.branch = req.branch;
+    return query;
+}
+
+async function listReceiptService(req) {
+    const query = { company: req.user.company, receiptType: { $ne: 'refund' }, status: { $nin: ['cancelled', 'refunded'] } };
+    if (req.user.role !== 'employer') {
+        query.branch = req.branch || req.user.branch;
+        const assignedWarehouses = (req.user.assignedWarehouses || []).map(String);
+        const canSeeCompanyWarehousePickups = (req.user.activeRoles || []).includes('main_stock') && assignedWarehouses.length === 0;
+        if (!req.query.unservedOnly && (canSeeCompanyWarehousePickups || assignedWarehouses.length)) {
+            const pickupSource = canSeeCompanyWarehousePickups
+                ? { 'items.originWarehouse': { $exists: true }, 'pickupWorkflow.status': { $in: ['pending', 'collected'] } }
+                : { 'items.originWarehouse': { $in: assignedWarehouses.map(id => new mongoose.Types.ObjectId(id)) }, 'pickupWorkflow.status': { $in: ['pending', 'collected'] } };
+            query.$or = [{ branch: req.branch || req.user.branch }, pickupSource];
+            delete query.branch;
+        }
+    } else if (req.branch) query.branch = req.branch;
+    if (req.query.date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) throw { status: 400, message: 'Date must use YYYY-MM-DD format' };
+        const start = new Date(`${req.query.date}T00:00:00.000Z`);
+        if (Number.isNaN(start.getTime())) throw { status: 400, message: 'Invalid date' };
+        const end = new Date(start); end.setUTCDate(end.getUTCDate() + 1);
+        query.createdAt = { $gte: start, $lt: end };
+    }
+    if (req.query.unservedOnly === 'true') {
+        query['serviceWorkflow.startedAt'] = { $ne: null };
+        query['serviceWorkflow.status'] = { $in: ['pending', 'assigned'] };
+    }
+    const receipts = await Receipt.find(query).sort({ createdAt: -1, _id: -1 }).limit(300).populate('branch', 'name code').lean();
+    const userId = String(req.user._id);
+    const isEmployer = req.user.role === 'employer';
+    const roles = req.user.activeRoles || [];
+    const warehouseIds = [...new Set(receipts.flatMap(receipt => (receipt.items || []).filter(item => item.originWarehouse).map(item => String(item.originWarehouse))))].map(id => new mongoose.Types.ObjectId(id));
+    const warehouses = warehouseIds.length ? await Warehouse.find({ _id: { $in: warehouseIds }, company: req.user.company }).select('_id branch name').lean() : [];
+    const warehouseMap = new Map(warehouses.map(warehouse => [String(warehouse._id), warehouse]));
+    return { receipts: receipts.map(receipt => {
+        const service = receipt.serviceWorkflow || {};
+        const pickup = receipt.pickupWorkflow || {};
+        const originItems = (receipt.items || []).filter(item => item.originWarehouse);
+        const assignedTo = service.assignedTo ? String(service.assignedTo) : '';
+        const creator = String(receipt.soldBy || '') === userId;
+        const assigned = assignedTo === userId;
+        const tracked = Boolean(service.startedAt);
+        const originWarehouses = [...new Set(originItems.map(item => String(item.originWarehouse)))].map(id => warehouseMap.get(id)).filter(Boolean);
+        const assignedWarehouses = (req.user.assignedWarehouses || []).map(String);
+        const managedBranches = new Set([req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean).map(String));
+        const canRecordPickup = originWarehouses.length > 0 && (isEmployer ||
+            (roles.includes('manager') && originWarehouses.every(warehouse => managedBranches.has(String(warehouse.branch)))) ||
+            (roles.includes('main_stock') && assignedWarehouses.length === 0) ||
+            ((roles.includes('stock') || roles.includes('main_stock')) && originWarehouses.every(warehouse => assignedWarehouses.includes(String(warehouse._id)))));
+        return {
+            _id: receipt._id,
+            receiptId: receipt.receiptId,
+            branch: receipt.branch,
+            soldBy: receipt.soldBy,
+            soldByName: receipt.soldByName,
+            createdAt: receipt.createdAt,
+            status: receipt.status,
+            paymentStatus: receipt.paymentStatus,
+            storeLocation: receipt.storeLocation,
+            items: (receipt.items || []).map(item => ({ itemName: item.itemName, quantity: item.quantity, unit: item.unit, originLocationType: item.originLocationType, originWarehouseName: item.originWarehouseName || '' })),
+            serviceWorkflow: {
+                status: tracked ? (service.status || 'pending') : 'untracked',
+                assignedTo: service.assignedTo || null,
+                assignedToName: service.assignedToName || '',
+                assignedByName: service.assignedByName || '',
+                assignedAt: service.assignedAt || null,
+                servedByName: service.servedByName || '',
+                servedAt: service.servedAt || null
+            },
+            pickupWorkflow: {
+                status: originItems.length ? (pickup.status || 'pending') : 'not_required',
+                collectedByName: pickup.collectedByName || '',
+                recordedByName: pickup.recordedByName || '',
+                collectedAt: pickup.collectedAt || null,
+                required: originItems.length > 0
+            },
+            permissions: {
+                canAssign: tracked && creator && service.status !== 'served',
+                canMarkServed: tracked && (creator || assigned) && service.status !== 'served' && (!originItems.length || pickup.status === 'collected'),
+                canRecordPickup: tracked && canRecordPickup && pickup.status !== 'collected'
+            }
+        };
+    }) };
+}
+
+async function listReceiptServers(req, receiptId) {
+    const receipt = await Receipt.findOne(receiptServiceQuery(req, receiptId)).select('soldBy branch serviceWorkflow.status serviceWorkflow.startedAt').lean();
+    if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    if (String(receipt.soldBy) !== String(req.user._id)) throw { status: 403, message: 'Only the person who made this receipt can assign a server' };
+    if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Serving assignment is available for receipts created after this workflow was enabled' };
+    if (receipt.serviceWorkflow?.status === 'served') throw { status: 409, message: 'This receipt has already been served' };
+    const users = await User.find({ company: req.user.company, branch: receipt.branch, role: 'employee', isActive: true, activeRoles: { $nin: ['manager'] } }).select('firstName lastName employeeId activeRoles').sort({ firstName: 1, lastName: 1 }).lean();
+    return { users };
+}
+
+async function assignReceiptServer(req, receiptId, employeeId) {
+    if (!mongoose.isValidObjectId(employeeId)) throw { status: 400, message: 'Choose a valid employee' };
+    const receipt = await Receipt.findOne(receiptServiceQuery(req, receiptId));
+    if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    if (String(receipt.soldBy) !== String(req.user._id)) throw { status: 403, message: 'Only the person who made this receipt can assign a server' };
+    if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Serving assignment is available for receipts created after this workflow was enabled' };
+    if (receipt.serviceWorkflow.status === 'served') throw { status: 409, message: 'This receipt has already been served' };
+    const employee = await User.findOne({ _id: employeeId, company: req.user.company, branch: receipt.branch, role: 'employee', isActive: true, activeRoles: { $nin: ['manager'] } }).select('firstName lastName employeeId');
+    if (!employee) throw { status: 400, message: 'Choose an active employee in this receipt branch who is not a manager' };
+    receipt.serviceWorkflow.status = 'assigned';
+    receipt.serviceWorkflow.assignedTo = employee._id;
+    receipt.serviceWorkflow.assignedToName = `${employee.firstName} ${employee.lastName}`.trim();
+    receipt.serviceWorkflow.assignedBy = req.user._id;
+    receipt.serviceWorkflow.assignedByName = `${req.user.firstName} ${req.user.lastName}`.trim();
+    receipt.serviceWorkflow.assignedAt = new Date();
+    await receipt.save();
+    await notificationService.notifyUsers({ company: req.user.company, userIds: [employee._id], type: 'receipt_service_assigned', title: 'Receipt assigned to you', message: `Receipt ${receipt.receiptId} was assigned to you to serve.`, page: 'receipt-service', entityType: 'Receipt', entityId: receipt._id });
+    await auditHelper.log(req, { action: 'RECEIPT_SERVICE_ASSIGN', entityType: 'Receipt', entityId: receipt._id, entityName: receipt.receiptId, changes: { assignedTo: receipt.serviceWorkflow.assignedToName } });
+    return { receiptId: receipt.receiptId, serviceWorkflow: receipt.serviceWorkflow };
+}
+
+async function markReceiptServed(req, receiptId) {
+    const receipt = await Receipt.findOne(receiptServiceQuery(req, receiptId));
+    if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Serving status is not tracked for this older receipt' };
+    if (receipt.serviceWorkflow.status === 'served') throw { status: 409, message: 'This receipt is already marked served' };
+    if (String(receipt.soldBy) !== String(req.user._id) && String(receipt.serviceWorkflow.assignedTo || '') !== String(req.user._id)) throw { status: 403, message: 'Only the receipt creator or assigned employee can mark it served' };
+    if (receipt.status !== 'finalized') throw { status: 409, message: 'Only a finalized receipt can be marked served' };
+    const requiresPickup = receipt.items.some(item => item.originWarehouse);
+    if (requiresPickup && receipt.pickupWorkflow?.status !== 'collected') throw { status: 409, message: 'Record the warehouse pickup before marking this receipt served' };
+    receipt.serviceWorkflow.status = 'served';
+    receipt.serviceWorkflow.servedBy = req.user._id;
+    receipt.serviceWorkflow.servedByName = `${req.user.firstName} ${req.user.lastName}`.trim();
+    receipt.serviceWorkflow.servedAt = new Date();
+    await receipt.save();
+    await auditHelper.log(req, { action: 'RECEIPT_MARK_SERVED', entityType: 'Receipt', entityId: receipt._id, entityName: receipt.receiptId });
+    return { receiptId: receipt.receiptId, serviceWorkflow: receipt.serviceWorkflow };
+}
+
+async function recordReceiptPickup(req, receiptId, collectedByName) {
+    // Warehouse staff may be assigned to a warehouse outside their home branch.
+    // Company scope is safe here because the source-warehouse role check below is
+    // mandatory before any receipt update is made.
+    const receiptQuery = req.user.role === 'employer'
+        ? receiptServiceQuery(req, receiptId)
+        : { _id: receiptId, company: req.user.company };
+    const receipt = await Receipt.findOne(receiptQuery).select('company branch receiptId items pickupWorkflow serviceWorkflow');
+    if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Pickup tracking is not enabled for this older receipt' };
+    if (receipt.pickupWorkflow?.status === 'collected') throw { status: 409, message: 'Pickup has already been recorded' };
+    const warehouseIds = [...new Set(receipt.items.filter(item => item.originWarehouse).map(item => String(item.originWarehouse)))].map(id => new mongoose.Types.ObjectId(id));
+    if (!warehouseIds.length) throw { status: 400, message: 'This receipt has no warehouse items to collect' };
+    const warehouses = await Warehouse.find({ company: req.user.company, _id: { $in: warehouseIds } }).select('_id branch').lean();
+    if (req.user.role !== 'employer') {
+        const roles = req.user.activeRoles || [];
+        const assigned = (req.user.assignedWarehouses || []).map(String);
+        const managed = new Set([req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean).map(String));
+        const managerCanCollect = roles.includes('manager') && warehouses.length === warehouseIds.length && warehouses.every(warehouse => managed.has(String(warehouse.branch)));
+        const mainStockCanCollect = roles.includes('main_stock') && assigned.length === 0;
+        const assignedStockCanCollect = (roles.includes('stock') || roles.includes('main_stock')) && warehouses.length === warehouseIds.length && warehouses.every(warehouse => assigned.includes(String(warehouse._id)));
+        if (!managerCanCollect && !mainStockCanCollect && !assignedStockCanCollect) throw { status: 403, message: 'Only personnel assigned to all source warehouses can record this pickup' };
+    }
+    receipt.pickupWorkflow.status = 'collected';
+    receipt.pickupWorkflow.collectedByName = String(collectedByName || '').trim().slice(0, 120);
+    receipt.pickupWorkflow.recordedBy = req.user._id;
+    receipt.pickupWorkflow.recordedByName = `${req.user.firstName} ${req.user.lastName}`.trim();
+    receipt.pickupWorkflow.collectedAt = new Date();
+    await receipt.save();
+    await auditHelper.log(req, { action: 'RECEIPT_WAREHOUSE_PICKUP', entityType: 'Receipt', entityId: receipt._id, entityName: receipt.receiptId, changes: { collectedBy: receipt.pickupWorkflow.collectedByName } });
+    return { receiptId: receipt.receiptId, pickupWorkflow: receipt.pickupWorkflow };
 }
 
 // ============================================================
@@ -254,6 +449,8 @@ async function createReceipt(req, data) {
         customer: customer || { name: 'Walk-in Customer' },
         soldBy: req.user._id,
         soldByName: `${req.user.firstName} ${req.user.lastName}`,
+        serviceWorkflow: { status: 'pending', startedAt: new Date() },
+        pickupWorkflow: { status: processedItems.some(item => item.originWarehouse) ? 'pending' : 'not_required' },
         storeLocation,
         store: saleStore?._id || null,
         isInterBranch,
@@ -272,19 +469,6 @@ async function createReceipt(req, data) {
     // silently discarded if the receipt is later rejected or disputed.
     await ensureCreditAccountingEntry(receipt, req.user._id);
 
-    // Warehouse-originating sale lines require the warehouse controller to
-    // prepare/hand over the goods. Keep this notification recipient-scoped;
-    // do not broadcast a customer's receipt to the whole company.
-    const warehouseIds = [...new Set(processedItems.filter(i => i.originWarehouse).map(i => String(i.originWarehouse)))];
-    if (warehouseIds.length) {
-        const warehouses = await Warehouse.find({ _id: { $in: warehouseIds }, company: req.user.company }).select('_id manager branch').lean();
-        const managers = warehouses.map(w => w.manager).filter(Boolean);
-        const branchIds = warehouses.map(w => w.branch).filter(Boolean);
-        const assigned = await User.find({ company: req.user.company, isActive: true, $or: [{ _id: { $in: managers } }, { assignedWarehouses: { $in: warehouseIds } }, { activeRoles: 'main_stock' }] }).select('_id').lean();
-        const recipientIds = [...new Set([...managers.map(String), ...assigned.map(u => String(u._id))])];
-        if (recipientIds.length) await notificationService.notifyUsers({ company: req.user.company, userIds: recipientIds, type: 'warehouse_dispatch_required', title: 'Warehouse dispatch required', message: `Receipt ${receipt.receiptId} includes goods from your warehouse. Prepare and confirm dispatch to the collecting person.`, page: 'receipts', entityType: 'Receipt', entityId: receipt._id });
-    }
-
     // Customer capture is deliberately best-effort: a malformed customer
     // profile must never prevent a valid sale from being recorded.
     const hasEnteredCustomer = customer && (customer.phone || (customer.name && customer.name !== 'Walk-in Customer'));
@@ -293,7 +477,10 @@ async function createReceipt(req, data) {
         catch (err) { console.warn('[Receipt] Customer upsert skipped:', err.message); }
     }
 
-    if (receipt.status === 'finalized') await deductReceiptStock(receipt, req.user);
+    if (receipt.status === 'finalized') {
+        await deductReceiptStock(receipt, req.user);
+        await notifyReceiptWarehousePickup(receipt);
+    }
 
     // If below-price, create approval request
     if (hasBelowPriceItems || hasCrossBranchItems) {
@@ -603,6 +790,7 @@ async function approveBelowPrice(req, approvalId) {
             receipt.status = 'finalized';
             await receipt.save();
             await deductReceiptStock(receipt, req.user);
+            await notifyReceiptWarehousePickup(receipt);
         }
     }
 
@@ -649,5 +837,6 @@ async function rejectPriceApproval(req, approvalId, reason) {
 module.exports = {
     listReceipts, createReceipt, confirmPayment, requestRefund, approveRefund, confirmRefundReturn,
     disputePayment, cancelReceipt, updateReceipt, approveBelowPrice, listPriceApprovals, rejectPriceApproval,
-    calculateConfiguredTax, clearConfirmedCredit
+    calculateConfiguredTax, clearConfirmedCredit, listReceiptService, listReceiptServers,
+    assignReceiptServer, markReceiptServed, recordReceiptPickup
 };

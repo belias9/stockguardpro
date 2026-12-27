@@ -137,6 +137,25 @@ const receiptSchema = new mongoose.Schema({
 
     // ============ Status ============
     status: { type: String, enum: RECEIPT_STATUS, default: 'draft' },
+    serviceWorkflow: {
+        status: { type: String, enum: ['pending', 'assigned', 'served'], default: 'pending', index: true },
+        startedAt: { type: Date, default: null },
+        assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        assignedToName: { type: String, default: '' },
+        assignedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        assignedByName: { type: String, default: '' },
+        assignedAt: { type: Date, default: null },
+        servedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        servedByName: { type: String, default: '' },
+        servedAt: { type: Date, default: null }
+    },
+    pickupWorkflow: {
+        status: { type: String, enum: ['not_required', 'pending', 'collected'], default: 'not_required', index: true },
+        collectedByName: { type: String, default: '' },
+        recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        recordedByName: { type: String, default: '' },
+        collectedAt: { type: Date, default: null }
+    },
     receiptType: { type: String, enum: ['sale', 'refund'], default: 'sale', index: true },
     originalReceipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt', default: null, index: true },
     refundWorkflow: {
@@ -295,6 +314,8 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
         receiptImage: this.receiptImage,
         soldBy: this.soldBy,
         soldByName: this.soldByName,
+        serviceWorkflow: this.serviceWorkflow,
+        pickupWorkflow: this.pickupWorkflow,
         storeLocation: this.storeLocation,
         store: this.store,
         withdrawalRequest: this.withdrawalRequest,
@@ -360,6 +381,8 @@ receiptSchema.methods.toPublicJSON = function (viewerRole = 'sales') {
 
 receiptSchema.set('toJSON', { virtuals: true });
 receiptSchema.set('toObject', { virtuals: true });
+
+receiptSchema.index({ company: 1, branch: 1, 'serviceWorkflow.status': 1, createdAt: -1 });
 
 receiptSchema.statics.PAYMENT_STATUS = PAYMENT_STATUS;
 receiptSchema.statics.PAYMENT_METHODS = PAYMENT_METHODS;
