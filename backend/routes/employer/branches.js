@@ -87,7 +87,7 @@ router.put('/:id/manager-assignment', authorize('employer'), [body('managerId').
 router.delete('/:id', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deletion reason of at least 5 characters is required')], validate, async (req, res, next) => {
     try {
         const Branch = require('../../models/Branch');
-        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isDeleted: false }).select('_id name isActive');
+        const branch = await Branch.findOne({ _id: req.params.id, company: req.user.company, isDeleted: { $ne: true } }).select('_id name isActive');
         if (!branch) return res.status(404).json({ success: false, error: 'Active branch not found' });
         const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'branch_deletion', targetId: branch._id, status: 'pending' });
         if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Branch deactivation is already awaiting Super Admin approval.' });

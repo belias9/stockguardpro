@@ -8,6 +8,7 @@ const { body, validationResult } = require('express-validator');
 const { protect, authorizeFunction, authorizeTask, authorizeMainStock } = require('../../../middleware/auth');
 const inventoryService = require('../../../services/inventoryService');
 const Warehouse = require('../../../models/Warehouse');
+const Branch = require('../../../models/Branch');
 const Store = require('../../../models/Store');
 const ManagementApproval = require('../../../models/ManagementApproval');
 const Company = require('../../../models/company');
@@ -41,18 +42,39 @@ router.get('/stock-log', authorizeFunction('stock', 'manager'), async (req, res,
         const Inventory = require('../../../models/Inventory');
         const match = { company: req.user.company, locationType: 'warehouse' };
         if (req.user.role !== 'employer') match.branch = req.user.branch;
-        else if (req.branch) match.branch = req.branch;
+        else if (req.query.branchId) {
+            const branch = await Branch.findOne({ _id: req.query.branchId, company: req.user.company, isDeleted: { $ne: true } }).select('_id').lean();
+            if (!branch) return res.status(404).json({ success: false, error: 'Branch not found' });
+            match.branch = branch._id;
+        } else if (req.query.allBranches !== 'true' && req.branch) match.branch = req.branch;
         if (req.user.role !== 'employer' && (req.user.activeRoles?.includes('stock') || req.user.activeRoles?.includes('main_stock'))) {
             match.warehouse = { $in: req.user.assignedWarehouses || [] };
         }
-        if (req.query.warehouseId) match.warehouse = req.query.warehouseId;
+        if (req.query.warehouseId) {
+            const warehouse = await Warehouse.findOne({ _id: req.query.warehouseId, company: req.user.company, isDeleted: { $ne: true } }).select('_id branch isCentral servedBranches').lean();
+            if (!warehouse) return res.status(404).json({ success: false, error: 'Warehouse not found' });
+            if (req.user.role !== 'employer') {
+                const permittedBranch = String(warehouse.branch) === String(req.user.branch) || (warehouse.isCentral && (warehouse.servedBranches || []).some(id => String(id) === String(req.user.branch)));
+                if (!permittedBranch) return res.status(403).json({ success: false, error: 'Warehouse is outside your branch access' });
+                if ((req.user.activeRoles?.includes('stock') || req.user.activeRoles?.includes('main_stock')) && !(req.user.assignedWarehouses || []).some(id => String(id) === String(warehouse._id))) return res.status(403).json({ success: false, error: 'Warehouse is not assigned to you' });
+            }
+            if (req.user.role === 'employer' && match.branch && String(warehouse.branch) !== String(match.branch)) return res.status(400).json({ success: false, error: 'Choose a warehouse in the selected branch' });
+            match.warehouse = warehouse._id;
+        }
         const pipeline = [{ $match: match }, { $unwind: '$movements' }];
         if (req.query.date) {
             const start = new Date(req.query.date); start.setHours(0, 0, 0, 0);
             const end = new Date(start); end.setDate(end.getDate() + 1);
             pipeline.push({ $match: { 'movements.timestamp': { $gte: start, $lt: end } } });
         }
-        pipeline.push({ $lookup: { from: 'warehouses', localField: 'warehouse', foreignField: '_id', as: 'warehouseInfo' } }, { $unwind: { path: '$warehouseInfo', preserveNullAndEmptyArrays: true } }, { $sort: { 'movements.timestamp': -1 } }, { $limit: 1000 }, { $project: { _id: 0, itemCode: 1, itemName: '$name', unit: 1, branch: 1, warehouse: 1, warehouseName: '$warehouseInfo.name', movement: '$movements' } });
+        pipeline.push(
+            { $lookup: { from: 'warehouses', localField: 'warehouse', foreignField: '_id', as: 'warehouseInfo' } },
+            { $unwind: { path: '$warehouseInfo', preserveNullAndEmptyArrays: true } },
+            { $lookup: { from: 'withdrawals', let: { companyId: '$company', reference: '$movements.reference' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$company', '$$companyId'] }, { $eq: ['$withdrawalId', '$$reference'] }] } } }, { $project: { 'dispatch.collectorName': 1, 'dispatch.collectorEmployeeId': 1 } }], as: 'withdrawalInfo' } },
+            { $sort: { 'movements.timestamp': -1 } },
+            { $limit: 1000 },
+            { $project: { _id: 0, itemCode: 1, itemName: '$name', unit: 1, branch: 1, warehouse: 1, warehouseName: '$warehouseInfo.name', collectorName: { $ifNull: [{ $arrayElemAt: ['$withdrawalInfo.dispatch.collectorName', 0] }, ''] }, collectorEmployeeId: { $ifNull: [{ $arrayElemAt: ['$withdrawalInfo.dispatch.collectorEmployeeId', 0] }, ''] }, movement: '$movements' } }
+        );
         let rows = await Inventory.aggregate(pipeline);
         if (req.user.role !== 'employer' && req.user.activeRoles?.includes('manager')) {
             const InventoryAudit = require('../../../models/InventoryAudit');

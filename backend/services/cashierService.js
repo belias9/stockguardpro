@@ -5,6 +5,9 @@
  */
 const CashierSession = require('../models/CashierSession');
 const Receipt = require('../models/Receipt');
+const Store = require('../models/Store');
+const Branch = require('../models/Branch');
+const mongoose = require('mongoose');
 const auditHelper = require('../utils/auditHelper');
 const AccountingEntry = require('../models/AccountingEntry');
 const { clearConfirmedCredit } = require('./receiptService');
@@ -269,19 +272,39 @@ async function listSessions(req) {
 }
 
 async function getLog(req) {
-    const { date, cashierId } = req.query;
+    const { date, cashierId, branchId, storeId } = req.query;
     const query = { company: req.user.company };
-    if (req.user.role !== 'employer') query.branch = req.user.branch;
-    else if (req.branch) query.branch = req.branch;
+    if (req.user.role !== 'employer') {
+        query.branch = req.user.branch;
+        if (branchId && String(branchId) !== String(req.user.branch)) throw { status: 403, message: 'You can only view cashier logs for your branch' };
+    } else if (branchId) {
+        const branch = await Branch.findOne({ _id: branchId, company: req.user.company, isDeleted: { $ne: true } }).select('_id').lean();
+        if (!branch) throw { status: 404, message: 'Branch not found' };
+        query.branch = branch._id;
+    } else if (req.query.allBranches !== 'true' && req.branch) query.branch = req.branch;
     if (date) {
         const d = new Date(date); d.setHours(0, 0, 0, 0);
         query.date = d;
     }
     if (cashierId && (req.user.role === 'employer' || req.user.activeRoles?.includes('manager'))) query.cashier = cashierId;
     if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) query.cashier = req.user._id;
+    let storeReceiptIds = null;
+    if (storeId) {
+        if (!mongoose.isValidObjectId(storeId)) throw { status: 400, message: 'Invalid store selection' };
+        const store = await Store.findOne({ _id: storeId, company: req.user.company }).select('_id branch').lean();
+        if (!store) throw { status: 404, message: 'Store not found' };
+        if (query.branch && String(store.branch) !== String(query.branch)) throw { status: 400, message: 'Choose a store in the selected branch' };
+        if (req.user.role !== 'employer' && String(store.branch) !== String(req.user.branch)) throw { status: 403, message: 'Store is outside your branch access' };
+        const receiptQuery = { company: req.user.company, store: store._id };
+        if (query.branch) receiptQuery.branch = query.branch;
+        storeReceiptIds = await Receipt.distinct('_id', receiptQuery);
+        if (!storeReceiptIds.length) return { sessions: [], rows: [] };
+        query['transactions.receipt'] = { $in: storeReceiptIds };
+    }
     const sessions = await CashierSession.find(query).sort({ date: -1, openedAt: -1 }).limit(100).lean();
     const viewerRole = req.user.role === 'employer' || req.user.activeRoles?.includes('manager') ? 'employer' : 'cashier';
-    const rows = sessions.flatMap(session => (session.transactions || []).map(transaction => ({
+    const allowedReceipts = storeReceiptIds ? new Set(storeReceiptIds.map(id => String(id))) : null;
+    const rows = sessions.flatMap(session => (session.transactions || []).filter(transaction => !allowedReceipts || allowedReceipts.has(String(transaction.receipt))).map(transaction => ({
         date: session.date, cashier: session.cashierName, branch: session.branch,
         receiptId: transaction.receiptId, amount: transaction.amount,
         paymentMethod: transaction.paymentMethod, disputed: transaction.disputed,

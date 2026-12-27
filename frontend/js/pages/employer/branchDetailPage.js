@@ -2,7 +2,7 @@ class BranchDetailPage {
     constructor() { this.branches = []; this.currentBranch = null; this.currentWarehouse = null; }
 
     async render(container) {
-        if (auth.selectedBranch) {
+        if (auth.selectedBranch && auth.user?.role !== 'employer') {
             this.currentBranch = { _id: auth.selectedBranch.id, name: auth.selectedBranch.name, code: auth.selectedBranch.code };
             this.currentWarehouse = null;
             return this.renderBranchDetail(container, true);

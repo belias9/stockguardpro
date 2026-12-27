@@ -9,8 +9,12 @@ async function listStores(req) {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
     const query = { company: req.user.company };
-    if (req.user.role === 'employer' && req.branch) query.branch = req.branch;
-    else if (req.query.branchId) query.branch = req.query.branchId;
+    const includeAllBranches = req.user.role === 'employer' && req.query.allBranches === 'true';
+    if (!includeAllBranches) {
+        if (req.user.role === 'employer' && req.query.branchId) query.branch = req.query.branchId;
+        else if (req.user.role === 'employer' && req.branch) query.branch = req.branch;
+        else if (req.query.branchId) query.branch = req.query.branchId;
+    }
     if (req.query.isActive !== undefined) query.isActive = req.query.isActive === 'true';
     const [stores, total] = await Promise.all([
         Store.find(query).populate('branch', 'name code').populate('manager', 'firstName lastName').sort({ name: 1, code: 1 }).skip((page - 1) * limit).limit(limit),

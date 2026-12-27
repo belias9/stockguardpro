@@ -193,22 +193,22 @@ router.post('/approvals/:id/decision', platformRole('super_admin'), async (req, 
         if (!approval) return res.status(404).json({ success: false, error: 'Pending approval not found' });
         if (decision === 'approve') {
             if (approval.requestType === 'branch_deactivation') {
-                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false, isActive: true });
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: { $ne: true }, isActive: true });
                 if (!branch) return res.status(409).json({ success: false, error: 'Branch is already inactive or unavailable' });
                 branch.isActive = false; await branch.save();
             } else if (approval.requestType === 'warehouse_deactivation') {
-                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false, isActive: true });
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: { $ne: true }, isActive: true });
                 if (!warehouse) return res.status(409).json({ success: false, error: 'Warehouse is already inactive or unavailable' });
                 warehouse.isActive = false; await warehouse.save();
             } else if (approval.requestType === 'branch_deletion') {
-                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false });
+                const branch = await Branch.findOne({ _id: approval.targetId, company: approval.company, isDeleted: { $ne: true } });
                 if (!branch) return res.status(409).json({ success: false, error: 'Branch is already deleted or unavailable' });
                 branch.isActive = false; branch.isDeleted = true; branch.deletedAt = new Date(); branch.deletionReason = approval.requestReason || approval.decisionReason || ''; await branch.save();
-                const branchWarehouses = await Warehouse.find({ company: approval.company, branch: branch._id, isDeleted: false });
+                const branchWarehouses = await Warehouse.find({ company: approval.company, branch: branch._id, isDeleted: { $ne: true } });
                 for (const warehouse of branchWarehouses) { warehouse.isActive = false; warehouse.isDeleted = true; warehouse.deletedAt = new Date(); warehouse.deletionReason = branch.deletionReason; await warehouse.save(); await archiveLocation(warehouse, 'Warehouse'); }
                 await archiveLocation(branch, 'Branch');
             } else if (approval.requestType === 'warehouse_deletion') {
-                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: false });
+                const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: { $ne: true } });
                 if (!warehouse) return res.status(409).json({ success: false, error: 'Warehouse is already deleted or unavailable' });
                 warehouse.isActive = false; warehouse.isDeleted = true; warehouse.deletedAt = new Date(); warehouse.deletionReason = approval.requestReason || approval.decisionReason || ''; await warehouse.save(); await archiveLocation(warehouse, 'Warehouse');
             } else if (approval.requestType === 'branch_restore') {
@@ -218,7 +218,7 @@ router.post('/approvals/:id/decision', platformRole('super_admin'), async (req, 
             } else if (approval.requestType === 'warehouse_restore') {
                 const warehouse = await Warehouse.findOne({ _id: approval.targetId, company: approval.company, isDeleted: true });
                 if (!warehouse) return res.status(409).json({ success: false, error: 'Deleted warehouse is unavailable for restoration' });
-                const branch = await Branch.findOne({ _id: warehouse.branch, company: approval.company, isDeleted: false, isActive: true });
+                const branch = await Branch.findOne({ _id: warehouse.branch, company: approval.company, isDeleted: { $ne: true }, isActive: true });
                 if (!branch) return res.status(409).json({ success: false, error: 'Restore the warehouse branch first' });
                 warehouse.isDeleted = false; warehouse.isActive = true; warehouse.deletedAt = null; warehouse.deletionReason = ''; await warehouse.save();
             } else if (approval.requestType === 'employer_password_change') {

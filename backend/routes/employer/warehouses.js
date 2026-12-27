@@ -122,7 +122,7 @@ router.put('/:id/manager-assignment', async (req, res, next) => {
 router.delete('/:id', authorize('employer'), [body('reason').trim().isLength({ min: 5, max: 1000 }).withMessage('A deletion reason of at least 5 characters is required')], validate, async (req, res, next) => {
     try {
         const Warehouse = require('../../models/Warehouse');
-        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isDeleted: false }).select('_id name branch isActive');
+        const warehouse = await Warehouse.findOne({ _id: req.params.id, company: req.user.company, isDeleted: { $ne: true } }).select('_id name branch isActive');
         if (!warehouse) return res.status(404).json({ success: false, error: 'Active warehouse not found' });
         const existing = await PlatformApproval.findOne({ company: req.user.company, requestType: 'warehouse_deletion', targetId: warehouse._id, status: 'pending' });
         if (existing) return res.status(202).json({ success: true, pendingApproval: true, approval: existing, message: 'Warehouse deactivation is already awaiting Super Admin approval.' });

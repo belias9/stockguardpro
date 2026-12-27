@@ -30,10 +30,10 @@ async function listWarehouses(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
-    query.isDeleted = req.query.isDeleted === 'true';
+    query.isDeleted = req.query.isDeleted === 'true' ? true : { $ne: true };
     let scopedBranch = null;
     if (req.user.role !== 'employer') scopedBranch = req.user.branch;
-    else scopedBranch = req.branch || branchId || null;
+    else scopedBranch = req.query.allBranches === 'true' ? null : branchId || req.branch || null;
     if (req.user.role !== 'employer' && branchId && String(branchId) !== String(req.user.branch)) throw { status: 403, message: 'Managers can only view warehouses in their own branch' };
     if (scopedBranch) query.$or = [{ branch: scopedBranch }, { isCentral: true, servedBranches: scopedBranch }];
     if (isActive !== undefined) query.isActive = isActive === 'true';
@@ -57,7 +57,7 @@ async function listWarehouses(req) {
 }
 
 async function getWarehouse(req, id) {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false, ...(req.user.role !== 'employer' ? { $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] } : {}) })
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: { $ne: true }, ...(req.user.role !== 'employer' ? { $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] } : {}) })
         .populate('branch', 'name code type')
         .populate('manager', 'firstName lastName email');
 
@@ -182,7 +182,7 @@ async function updateWarehouse(req, id, data) {
 }
 
 async function deactivateWarehouse(req, id, reason) {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false });
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: { $ne: true } });
     if (!warehouse) throw { status: 404, message: 'Warehouse not found' };
     warehouse.isActive = false;
     warehouse.deactivatedAt = new Date();
@@ -203,7 +203,7 @@ async function deactivateWarehouse(req, id, reason) {
 }
 
 async function reactivateWarehouse(req, id, reason = '') {
-    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: false });
+    const warehouse = await Warehouse.findOne({ _id: id, company: req.user.company, isDeleted: { $ne: true } });
     if (!warehouse) throw { status: 404, message: 'Warehouse not found' };
     warehouse.isActive = true;
     warehouse.deactivatedAt = null;
