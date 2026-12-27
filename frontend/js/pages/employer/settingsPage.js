@@ -329,7 +329,7 @@ class SettingsPage {
             if (/manager administration|manager end-of-day report access|manager report access/.test(value)) return 'permissions';
             if (/attendance|attendance device|clock-in|clock-out|deduction/.test(value)) return 'attendance';
             if (/whatsapp|local server|integration/.test(value)) return 'integrations';
-            if (/category|custom field|unit|currency|receipt template/.test(value)) return 'operations';
+            if (/category|custom field|unit|currency|receipt template|branch|warehouse/.test(value)) return 'operations';
             if (/company information|company branding|company login/.test(value)) return 'company';
             return 'company';
         };

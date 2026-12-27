@@ -1,5 +1,5 @@
 class WarehousesPage {
-    constructor() { this.warehouses = []; this.branches = []; this.showDeleted = false; }
+    constructor() { this.warehouses = []; this.branches = []; }
 
     async render(container) {
         this.inventoryLocked = await inventoryModeGuard.isLocked();
@@ -8,7 +8,7 @@ class WarehousesPage {
             <div class="card">
                 <div class="card-header">
                     <h3><i class="fas fa-warehouse"></i> Warehouses</h3>
-                    ${manager ? '' : `<div class="flex gap-2"><button class="btn btn-secondary" onclick="pageWarehouses.toggleDeleted()">${this.showDeleted ? 'Show active warehouses' : 'Deleted warehouses'}</button>${!this.showDeleted ? '<button class="btn btn-primary" onclick="pageWarehouses.showCreate()"><i class="fas fa-plus"></i> New Warehouse</button>' : ''}</div>`}
+                    ${manager ? '' : '<button class="btn btn-primary" onclick="pageWarehouses.showCreate()"><i class="fas fa-plus"></i> New Warehouse</button>'}
                 </div>
                 <div class="card-body"><div id="wh-table">${ui.loader()}</div></div>
             </div>
@@ -25,8 +25,8 @@ class WarehousesPage {
 
     async load() {
         try {
-            const res = await warehousesApi.list(this.showDeleted ? { isDeleted: true } : {});
-            this.warehouses = res.warehouses || [];
+            const res = await warehousesApi.list({ isDeleted: false });
+            this.warehouses = (res.warehouses || []).filter(warehouse => !warehouse.isDeleted);
             this.renderTable();
         } catch (err) {
             document.getElementById('wh-table').innerHTML = ui.errorState(err.message);
@@ -44,15 +44,32 @@ class WarehousesPage {
             { key: 'isDefault', label: 'Default', format: v => v ? '<span class="status-badge completed">Yes</span>' : '-' },
             { key: 'isActive', label: 'Status', format: v => v ? '<span class="status-badge completed">Active</span>' : '<span class="status-badge rejected">Inactive</span>' }
         ];
-        const actions = auth.user?.role === 'employer' && this.showDeleted ? [{ icon: 'fa-rotate-left', title: 'Request restore', class: 'text-primary', handler: 'pageWarehouses.requestRestore' }] : [{ icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
-        if (auth.user?.role === 'employer' && !this.showDeleted) actions.unshift({ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-trash', title: 'Deactivate', class: 'text-danger', condition: r => r.isActive, handler: 'pageWarehouses.confirmDeactivate' }, { icon: 'fa-trash-can', title: 'Request deletion', class: 'text-danger', condition: r => !r.isDeleted, handler: 'pageWarehouses.requestDelete' }, { icon: 'fa-rotate-left', title: 'Reactivate', class: 'text-primary', condition: r => !r.isActive && !r.isDeleted, handler: 'pageWarehouses.reactivate' });
+        const actions = auth.user?.role === 'employer'
+            ? [{ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }]
+            : [{ icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
         c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.warehouses, { actions }), this.inventoryLocked);
+        c.querySelectorAll('tbody tr').forEach((row, index) => {
+            const warehouse = this.warehouses[index];
+            row.style.cursor = warehouse?.isActive ? 'pointer' : 'default';
+            row.setAttribute('aria-label', warehouse?.isActive ? `Open ${warehouse.name}` : `${warehouse?.name || 'Warehouse'} is inactive`);
+            row.addEventListener('click', event => {
+                if (event.target.closest('button')) return;
+                this.openWarehouse(index);
+            });
+        });
     }
 
-    async toggleDeleted() { this.showDeleted = !this.showDeleted; await this.load(); }
-    async requestDelete(index) { const warehouse=this.warehouses[index]; if(!warehouse)return; const reason=prompt(`Why are you requesting deletion of "${warehouse.name}"?`); if(!reason?.trim()||reason.trim().length<5)return; try { const result=await warehousesApi.requestDelete(warehouse._id,reason.trim()); ui.showToast('success','Deletion requested',result.message||'Super Admin approval requested.'); await this.load(); } catch(error){ui.showToast('error','Deletion request failed',error.message);} }
-    async requestRestore(index) { const warehouse=this.warehouses[index]; if(!warehouse)return; const reason=prompt(`Why should "${warehouse.name}" be restored?`); if(!reason?.trim()||reason.trim().length<5)return; try { const result=await warehousesApi.requestRestore(warehouse._id,reason.trim()); ui.showToast('success','Restore requested',result.message||'Super Admin approval requested.'); } catch(error){ui.showToast('error','Restore request failed',error.message);} }
-    async reactivate(index) { const warehouse=this.warehouses[index]; if(!warehouse)return; try { await warehousesApi.reactivate(warehouse._id); ui.showToast('success','Warehouse reactivated','Warehouse is active again.'); await this.load(); } catch(error){ui.showToast('error','Reactivation failed',error.message);} }
+    async openWarehouse(index) {
+        const warehouse = this.warehouses[index];
+        const branchId = warehouse?.branch?._id || warehouse?.branch;
+        if (!warehouse || !branchId || !warehouse.isActive) return;
+        try {
+            const result = await branchesApi.get(branchId);
+            pageBranchDetail.currentBranch = result.branch;
+            pageBranchDetail.currentWarehouse = warehouse;
+            await pageBranchDetail.render(document.getElementById('page-content'));
+        } catch (error) { ui.showToast('error', 'Could not open warehouse', error.message); }
+    }
 
     showCreate() {
         if (!this.branches.length) {
@@ -150,21 +167,6 @@ class WarehousesPage {
         } catch (err) { ui.showToast('error', 'Assignment failed', err.message); }
     }
 
-    confirmDeactivate(index) {
-        const w = this.warehouses[index];
-        if (!w) return;
-        const reason = window.prompt(`Why are you deactivating "${w.name}"?`);
-        if (!reason || reason.trim().length < 5) return ui.showToast('warning', 'Reason required', 'Enter at least 5 characters.');
-        ui.confirm('Deactivate Warehouse', `Temporarily deactivate "${w.name}"?`, async () => {
-            try {
-                await warehousesApi.deactivate(w._id, reason.trim());
-                ui.showToast('success', 'Deactivated', 'The warehouse is temporarily inactive.');
-                this.load();
-            } catch (err) {
-                ui.showToast('error', 'Error', err.message);
-            }
-        });
-    }
 }
 
 const pageWarehouses = new WarehousesPage();
