@@ -14,8 +14,7 @@ async function listBranches(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
-    if (isActive === undefined) query.isDeleted = req.query.isDeleted === 'true';
-    else if (req.query.isDeleted !== undefined) query.isDeleted = req.query.isDeleted === 'true';
+    query.isDeleted = req.query.isDeleted === 'true';
     if (req.user.role !== 'employer') query._id = { $in: [req.user.branch, ...(req.user.managedBranches || [])].filter(Boolean) };
     if (isActive !== undefined) query.isActive = isActive === 'true';
 
@@ -180,6 +179,12 @@ async function reactivateBranch(req, id, reason = '') {
     branch.deactivatedBy = null;
     branch.deactivationReason = '';
     await branch.save();
+    // Restore only warehouses this branch deactivation cascaded. Warehouses
+    // that were independently inactive before the branch pause stay inactive.
+    await Warehouse.updateMany(
+        { company: req.user.company, branch: branch._id, isDeleted: false, isActive: false, deactivationReason: { $regex: '^Branch deactivated:' } },
+        { $set: { isActive: true, deactivatedAt: null, deactivatedBy: null, deactivationReason: '' } }
+    );
     await auditHelper.log(req, { action: 'BRANCH_REACTIVATE', entityType: 'Branch', entityId: branch._id, entityName: branch.name, changes: { reason: String(reason || '').trim(), isActive: true } });
     return branch;
 }

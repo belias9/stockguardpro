@@ -30,8 +30,7 @@ async function listWarehouses(req) {
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     const query = { company: req.user.company };
-    if (isActive === undefined) query.isDeleted = req.query.isDeleted === 'true';
-    else if (req.query.isDeleted !== undefined) query.isDeleted = req.query.isDeleted === 'true';
+    query.isDeleted = req.query.isDeleted === 'true';
     let scopedBranch = null;
     if (req.user.role !== 'employer') scopedBranch = req.user.branch;
     else scopedBranch = req.branch || branchId || null;

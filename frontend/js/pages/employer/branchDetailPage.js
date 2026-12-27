@@ -1,5 +1,5 @@
 class BranchDetailPage {
-    constructor() { this.branches = []; this.currentBranch = null; this.currentWarehouse = null; }
+    constructor() { this.branches = []; this.currentBranch = null; this.currentWarehouse = null; this.showDeleted = false; }
 
     async render(container) {
         if (auth.selectedBranch) {
@@ -13,21 +13,26 @@ class BranchDetailPage {
     }
 
     async renderBranches(container) {
-        container.innerHTML = `<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-code-branch"></i> Branches & Warehouses</h3>${auth.user?.role === 'employer' ? '<button class="btn btn-primary" onclick="pageBranchDetail.showAddBranch()"><i class="fas fa-plus"></i> Add Branch</button>' : ''}</div><div class="card-body"><div id="br-list">${ui.loader()}</div></div></div>`;
+        container.innerHTML = `<div class="card mb-4"><div class="card-header"><h3><i class="fas fa-code-branch"></i> Branches & Warehouses</h3>${auth.user?.role === 'employer' ? `<div class="flex gap-2"><button class="btn btn-secondary" onclick="pageBranchDetail.toggleDeleted()">${this.showDeleted ? 'Show active locations' : 'Deleted locations'}</button>${!this.showDeleted ? '<button class="btn btn-primary" onclick="pageBranchDetail.showAddBranch()"><i class="fas fa-plus"></i> Add Branch</button>' : ''}</div>` : ''}</div><div class="card-body"><div id="br-list">${ui.loader()}</div></div></div>`;
         await this.loadBranches();
     }
 
     async loadBranches() {
         try {
-            const res = await branchesApi.list();
+            const res = await branchesApi.list(this.showDeleted ? { isDeleted: true } : {});
             this.branches = res.branches || [];
             const container = document.getElementById('br-list');
             if (!this.branches.length) { container.innerHTML = ui.emptyState('No branches', 'fa-code-branch'); return; }
-            container.innerHTML = this.branches.map(branch => `<div class="p-3 mb-2 rounded flex justify-between items-center" style="background:var(--bg-primary);cursor:pointer" onclick="pageBranchDetail.openBranch('${branch._id}')"><div><p class="font-semibold">${utils.escapeHtml(branch.name)} <span class="text-xs text-muted">(${utils.escapeHtml(branch.code || '')})</span></p><p class="text-xs text-muted">${utils.escapeHtml(branch.type || '')} · ${utils.escapeHtml(branch.address?.city || '')} · Manager: ${branch.manager ? utils.escapeHtml(`${branch.manager.firstName || ''} ${branch.manager.lastName || ''}`) : 'Not assigned'}</p></div><div class="flex items-center gap-2">${auth.user?.role === 'employer' ? `<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();pageBranchDetail.assignBranchManager('${branch._id}')">${branch.manager ? 'Change manager' : 'Assign person in charge'}</button>` : ''}<i class="fas fa-chevron-right text-muted"></i></div></div>`).join('');
+            container.innerHTML = this.branches.map(branch => `<div class="p-3 mb-2 rounded flex justify-between items-center" style="background:var(--bg-primary)" ><div><p class="font-semibold">${utils.escapeHtml(branch.name)} <span class="text-xs text-muted">(${utils.escapeHtml(branch.code || '')})</span> ${branch.isDeleted ? '<span class="badge">Deleted · awaiting removal</span>' : branch.isActive ? '' : '<span class="badge">Inactive</span>'}</p><p class="text-xs text-muted">${utils.escapeHtml(branch.type || '')} · ${utils.escapeHtml(branch.address?.city || '')} · Manager: ${branch.manager ? utils.escapeHtml(`${branch.manager.firstName || ''} ${branch.manager.lastName || ''}`) : 'Not assigned'}</p></div><div class="flex items-center gap-2">${auth.user?.role === 'employer' ? branch.isDeleted ? `<button class="btn btn-secondary btn-sm" onclick="pageBranchDetail.requestBranchRestore('${branch._id}')">Request restore</button>` : branch.isActive ? `<button class="btn btn-secondary btn-sm" onclick="pageBranchDetail.openBranch('${branch._id}')">Open</button><button class="btn btn-secondary btn-sm" onclick="pageBranchDetail.deactivateBranch('${branch._id}')">Deactivate</button><button class="btn btn-danger btn-sm" onclick="pageBranchDetail.deleteBranch('${branch._id}')">Request deletion</button>` : `<button class="btn btn-secondary btn-sm" onclick="pageBranchDetail.reactivateBranch('${branch._id}')">Reactivate</button>` : ''}</div></div>`).join('');
         } catch (err) { document.getElementById('br-list').innerHTML = ui.errorState(err.message); }
     }
 
     async openBranch(id) { const branch = this.branches.find(item => String(item._id) === String(id)); if (!branch) return; this.currentBranch = branch; this.currentWarehouse = null; await this.render(document.getElementById('page-content')); }
+    async toggleDeleted() { this.showDeleted = !this.showDeleted; this.currentBranch = null; this.currentWarehouse = null; await this.render(document.getElementById('page-content')); }
+    async requestBranchRestore(id) { const reason = prompt('Why should this branch be restored?'); if (!reason?.trim() || reason.trim().length < 5) return; try { const result = await branchesApi.requestRestore(id, reason.trim()); ui.showToast('success', 'Restore requested', result.message || 'Super Admin approval requested.'); } catch (error) { ui.showToast('error', 'Restore request failed', error.message); } }
+    async deleteBranch(id) { const reason = prompt('Why are you requesting deletion of this branch?'); if (!reason?.trim() || reason.trim().length < 5) return; try { const result = await branchesApi.requestDelete(id, reason.trim()); ui.showToast('success', 'Deletion requested', result.message || 'Super Admin approval requested.'); await this.loadBranches(); } catch (error) { ui.showToast('error', 'Deletion request failed', error.message); } }
+    async deactivateBranch(id) { const reason = prompt('Why are you deactivating this branch?'); if (!reason?.trim() || reason.trim().length < 5) return; try { await branchesApi.deactivate(id, reason.trim()); ui.showToast('success', 'Branch deactivated', 'The branch can be reactivated from this page.'); await this.loadBranches(); } catch (error) { ui.showToast('error', 'Deactivation failed', error.message); } }
+    async reactivateBranch(id) { try { await branchesApi.reactivate(id); ui.showToast('success', 'Branch reactivated', 'Its branch-managed warehouses have also been restored.'); await this.loadBranches(); } catch (error) { ui.showToast('error', 'Reactivation failed', error.message); } }
 
     async renderBranchDetail(container, selected = false) {
         const branch = this.currentBranch;
