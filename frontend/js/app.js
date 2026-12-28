@@ -1,6 +1,7 @@
 class StockGuardProApp {
     async init() {
     if ('serviceWorker' in navigator && window.location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(err => console.warn('PWA registration unavailable:', err.message));
+    if (window.i18n) window.i18n.setLanguage(localStorage.getItem('sgp-language') || 'en', { persist: false });
     // Handle special hash routes for auth
     const hash = window.location.hash;
     if (hash.startsWith('#reset-password/') || hash.startsWith('#verify-email/')) {

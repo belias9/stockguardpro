@@ -2,13 +2,14 @@
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$')][string]$Version,
     [Parameter(Mandatory = $true)][string]$SigningKeyPath,
-    [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) '..\releases'),
+    [string]$OutputDirectory = '',
     [ValidateSet('stable','beta','emergency')][string]$Channel = 'stable',
     [string]$ReleaseNotes = ''
 )
 
 $ErrorActionPreference = 'Stop'
 $Repository = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $Repository 'releases' }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $releaseName = "StockGuardPro-v$Version"
 $staging = Join-Path ([IO.Path]::GetTempPath()) ("stockguardpro-release-" + [guid]::NewGuid().ToString('N'))

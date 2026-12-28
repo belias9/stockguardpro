@@ -7,6 +7,8 @@ class UIManager {
 
     showToast(type, title, message, duration = 4000) {
         this._ensure();
+        title = window.i18n?.translateText(title) || title;
+        message = window.i18n?.translateText(message) || message;
         const toast = document.createElement('div');
         toast.className = `toast ${type}`;
         const icons = { success: 'fa-check-circle', error: 'fa-exclamation-circle', warning: 'fa-exclamation-triangle', info: 'fa-info-circle' };
@@ -24,6 +26,7 @@ class UIManager {
 
     showModal(title, content, footer = '') {
         this._ensure();
+        title = window.i18n?.translateText(title) || title;
         this.modalContent.innerHTML = `
             <div class="modal-header">
                 <h3>${title}</h3>
@@ -34,6 +37,7 @@ class UIManager {
         `;
         this.modalContainer.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
+        window.i18n?.translateVisibleText(this.modalContent);
     }
 
     closeModal() {
@@ -43,6 +47,8 @@ class UIManager {
     }
 
     confirm(title, message, onConfirm) {
+        title = window.i18n?.translateText(title) || title;
+        message = window.i18n?.translateText(message) || message;
         const content = `<p>${message}</p>`;
         const footer = `
             <button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button>
@@ -57,16 +63,18 @@ class UIManager {
 
     formatCurrency(amount, currency = 'XAF ') {
         if (amount === null || amount === undefined) return '-';
-        return `${currency}${parseFloat(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const locale = window.i18n?.language === 'fr' ? 'fr-FR' : 'en-US';
+        return `${currency}${parseFloat(amount).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
     formatDate(d, format = 'short') {
         if (!d) return '-';
         const date = new Date(d);
-        if (format === 'short') return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-        if (format === 'long') return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        if (format === 'time') return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-        return date.toLocaleDateString('en-GB');
+        const locale = window.i18n?.language === 'fr' ? 'fr-FR' : 'en-GB';
+        if (format === 'short') return date.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+        if (format === 'long') return date.toLocaleDateString(locale, { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        if (format === 'time') return date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+        return date.toLocaleDateString(locale);
     }
 
     statusBadge(status) {
@@ -84,19 +92,19 @@ class UIManager {
             finalized: { c: 'completed', l: 'Finalized' }
         };
         const m = map[status] || { c: 'pending', l: status };
-        return `<span class="status-badge ${m.c}">${m.l}</span>`;
+        return `<span class="status-badge ${m.c}">${window.i18n?.translateText(m.l) || m.l}</span>`;
     }
 
     loader() {
-        return `<div class="text-center p-5"><div class="loading-spinner"></div><p class="text-muted mt-3">Loading...</p></div>`;
+        return `<div class="text-center p-5"><div class="loading-spinner"></div><p class="text-muted mt-3">${window.i18n?.t('Loading...') || 'Loading...'}</p></div>`;
     }
 
     errorState(msg) {
-        return `<div class="text-center p-5"><i class="fas fa-exclamation-circle fa-3x text-danger mb-3"></i><p class="text-danger">${msg}</p></div>`;
+        return `<div class="text-center p-5"><i class="fas fa-exclamation-circle fa-3x text-danger mb-3"></i><p class="text-danger">${window.i18n?.translateText(msg) || msg}</p></div>`;
     }
 
     emptyState(msg, icon = 'fa-inbox') {
-        return `<div class="text-center p-5"><i class="fas ${icon} fa-3x text-muted mb-3"></i><p class="text-muted">${msg}</p></div>`;
+        return `<div class="text-center p-5"><i class="fas ${icon} fa-3x text-muted mb-3"></i><p class="text-muted">${window.i18n?.translateText(msg) || msg}</p></div>`;
     }
 
     generateTable(headers, rows, options = {}) {

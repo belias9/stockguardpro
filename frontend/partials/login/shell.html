@@ -1,5 +1,10 @@
 ﻿<div class="login-container">
     <div class="login-card">
+        <label class="login-language-picker" title="Language" style="display:flex;justify-content:flex-end;align-items:center;gap:.4rem;margin:-1rem -1rem 1rem 0;color:var(--text-secondary)"><i class="fas fa-language"></i>
+            <select id="login-language-switcher" onchange="i18n.setLanguage(this.value)" aria-label="Language">
+                <option value="en">English</option><option value="fr">Français</option>
+            </select>
+        </label>
         <div class="logo">
             <i class="fas fa-shield-alt"></i>
             <h1 id="login-brand-title">StockGuardPro</h1>

@@ -26,8 +26,9 @@ class Router {
             'low-stock': 'Low Stock', 'branch-detail': 'Branches & Warehouses', 'employees-by-branch': 'Employees by Branch'
         };
         const pageTitle = navItem?.textContent.trim() || fallbackTitles[pageName] || pageName.split(/[-_]/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
-        if (title) title.textContent = pageTitle;
-        document.title = `${pageTitle} · ${window.STOCKGUARD_BRAND?.name || 'StockGuardPro'}`;
+        const localizedTitle = window.i18n?.translateText(pageTitle) || pageTitle;
+        if (title) title.textContent = localizedTitle;
+        document.title = `${localizedTitle} · ${window.STOCKGUARD_BRAND?.name || 'StockGuardPro'}`;
         if (!page) return this.render404(pageName);
         if (typeof access !== 'undefined' && !access.canAccess(pageName)) {
             ui.showToast('warning', 'Access Denied', 'No permission');
