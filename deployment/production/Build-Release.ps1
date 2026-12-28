@@ -44,9 +44,10 @@ try {
     $internalManifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $staging 'current\manifest.json') -Encoding UTF8
     Push-Location (Join-Path $staging 'current\backend')
     try { & npm.cmd ci --omit=dev --ignore-scripts | Out-Host; if ($LASTEXITCODE -ne 0) { throw 'Production dependency installation failed' } } finally { Pop-Location }
-    # Preserve the top-level current directory. The updater swaps this folder
-    # atomically and never writes into the live application tree in place.
-    Compress-Archive -Path (Join-Path $staging 'current') -DestinationPath $package -CompressionLevel Optimal
+    # Include the active application plus the updater and local launcher. The
+    # installer copies current into the live tree and installs the updater
+    # beside it so assigned releases can be installed automatically.
+    Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $package -CompressionLevel Optimal
     $packageHash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
     $manifestObject = [ordered]@{ product = 'StockGuardPro'; releaseId = $releaseName; version = $Version; channel = $Channel; packageName = [IO.Path]::GetFileName($package); packageSha256 = $packageHash; minimumNodeVersion = '22.3.0'; databaseSchemaVersion = 1; releaseNotes = $ReleaseNotes; createdAt = (Get-Date).ToUniversalTime().ToString('o') }
     $manifestObject | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifest -Encoding UTF8
