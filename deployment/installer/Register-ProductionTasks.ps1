@@ -16,7 +16,8 @@ $serverAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-No
 $serverTrigger = New-ScheduledTaskTrigger -AtStartup
 $serverPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $updateAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$updateScript`" -InstallRoot `"$InstallRoot`" -PublicKeyPath `"$PublicKeyPath`" -Install"
-$updateTrigger = New-ScheduledTaskTrigger -Once -AtStartup -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
+$updateStartupTrigger = New-ScheduledTaskTrigger -AtStartup
+$updateRepeatingTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Days 3650)
 
 if (-not $Apply) {
     Write-Host 'Preview only. The following scheduled tasks would be registered:'
@@ -26,6 +27,6 @@ if (-not $Apply) {
     return
 }
 Register-ScheduledTask -TaskName 'StockGuardPro Local Server' -Action $serverAction -Trigger $serverTrigger -Principal $serverPrincipal -Force | Out-Null
-Register-ScheduledTask -TaskName 'StockGuardPro Update Agent' -Action $updateAction -Trigger $updateTrigger -Principal $serverPrincipal -Force | Out-Null
+Register-ScheduledTask -TaskName 'StockGuardPro Update Agent' -Action $updateAction -Trigger @($updateStartupTrigger, $updateRepeatingTrigger) -Principal $serverPrincipal -Force | Out-Null
 Start-ScheduledTask -TaskName 'StockGuardPro Local Server'
 Write-Host 'StockGuardPro server and update agent tasks registered.'
