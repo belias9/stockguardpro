@@ -147,13 +147,20 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/belias9/stockguardpro/
 
 ## Current next step
 
-Task registration is now complete. The company server reported:
+Task registration is complete. The company server reported:
 
 ```text
 StockGuardPro server and update agent tasks registered.
 ```
 
-The next check is the local health endpoint.
+The first local health check failed because the server was not listening on port `8080`:
+
+```text
+Invoke-RestMethod http://127.0.0.1:8080/api/health
+Unable to connect to the remote server
+```
+
+Both scheduled tasks currently show `Ready`, which means the local-server process started and then exited or did not remain running. The next step is to inspect the task exit code and run the launcher directly to capture the startup error.
 
 ### Health check
 
@@ -194,3 +201,4 @@ Only after the local health check succeeds should release `1.0.1-fr-final-202612
 | 2026-12-29 | Company `.env` generated without recording secrets. |
 | 2026-12-29 | Scheduled-task trigger fix pushed as `d175d72`. |
 | 2026-12-29 | Local server and update-agent tasks registered successfully as SYSTEM tasks. |
+| 2026-12-29 | Local health check could not connect to `127.0.0.1:8080`; both tasks currently show `Ready`. Startup error investigation pending. |
