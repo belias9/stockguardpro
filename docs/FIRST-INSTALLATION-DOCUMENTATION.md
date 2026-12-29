@@ -27,6 +27,7 @@ Relevant commits:
 - `5203ef6` — Include updater in production release bundles.
 - `803395e` — Show branch and warehouse IDs in company details.
 - `d175d72` — Fix production task trigger registration.
+- `c22374c` — Document the first production installation.
 
 ### Packaging corrections
 
@@ -126,7 +127,7 @@ The first ZIP contained only `current`, so it was not used. The package was rebu
 
 #### Updater was not copied by the installer
 
-The installer completed but did not copy `Update-StockGuardPro.ps1` because it used `Copy-Item -LiteralPath` with a wildcard. The updater files were copied manually for this installation. This installer issue must be corrected before the next release.
+The installer completed but did not copy `Update-StockGuardPro.ps1` because it used `Copy-Item -LiteralPath` with a wildcard. The updater files were copied manually for this installation. The installer has now been corrected to use wildcard-aware `Copy-Item -Path`; this fix must be included in the next release bundle.
 
 #### Scheduled-task trigger error
 

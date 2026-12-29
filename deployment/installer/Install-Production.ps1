@@ -16,7 +16,7 @@ foreach ($directory in @('current','config','versions','backups','logs','staging
 }
 Copy-Item -LiteralPath $currentSource -Destination (Join-Path $InstallRoot 'current') -Recurse -Force
 if (Test-Path -LiteralPath (Join-Path $bundlePath 'updater')) {
-    Copy-Item -LiteralPath (Join-Path $bundlePath 'updater\*') -Destination (Join-Path $InstallRoot 'updater') -Recurse -Force
+    Copy-Item -Path (Join-Path $bundlePath 'updater\*') -Destination (Join-Path $InstallRoot 'updater') -Recurse -Force
 }
 New-Item -ItemType Directory -Path (Join-Path $InstallRoot 'portable-install') -Force | Out-Null
 if (Test-Path -LiteralPath (Join-Path $bundlePath 'portable-install\Start-LocalServer.ps1')) {
