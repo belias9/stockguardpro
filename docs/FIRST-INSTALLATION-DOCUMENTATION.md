@@ -147,7 +147,15 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/belias9/stockguardpro/
 
 ## Current next step
 
-Preview task registration:
+Task registration is now complete. The company server reported:
+
+```text
+StockGuardPro server and update agent tasks registered.
+```
+
+The next check is the local health endpoint.
+
+### Health check
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\temp\Register-ProductionTasks.ps1" -InstallRoot "C:\StockGuardPro" -PublicKeyPath "C:\StockGuardPro\updater\stockguardpro-release-public.pem"
@@ -160,7 +168,7 @@ StockGuardPro Local Server (SYSTEM, at startup)
 StockGuardPro Update Agent (SYSTEM, every 15 minutes)
 ```
 
-If the preview succeeds, apply them:
+The tasks were applied successfully with:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\temp\Register-ProductionTasks.ps1" -InstallRoot "C:\StockGuardPro" -PublicKeyPath "C:\StockGuardPro\updater\stockguardpro-release-public.pem" -Apply
@@ -185,4 +193,4 @@ Only after the local health check succeeds should release `1.0.1-fr-final-202612
 | 2026-12-29 | Public release key copied to the updater directory. |
 | 2026-12-29 | Company `.env` generated without recording secrets. |
 | 2026-12-29 | Scheduled-task trigger fix pushed as `d175d72`. |
-| 2026-12-29 | Task preview pending with the updated registration script. |
+| 2026-12-29 | Local server and update-agent tasks registered successfully as SYSTEM tasks. |
