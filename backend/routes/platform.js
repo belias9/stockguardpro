@@ -354,16 +354,18 @@ router.get('/companies/:id', platformPermission('company.read'), async (req, res
         if (badId(req.params.id)) return res.status(400).json({ success: false, error: 'Invalid company ID' });
         const company = await Company.findById(req.params.id).select('name email phone address.country address.city isActive isOnboarding primaryEmployer createdAt updatedAt').lean();
         if (!company) return res.status(404).json({ success: false, error: 'Company not found' });
-        const [employers, subscription, employeeCount, branchCount, warehouseCount, activeEmployeeCount, platformEvents, subscriptionHistory] = await Promise.all([
+        const [employers, subscription, employeeCount, branchCount, warehouseCount, activeEmployeeCount, platformEvents, subscriptionHistory, branches, warehouses] = await Promise.all([
             User.find({ company: company._id, role: 'employer', isActive: true }).select('firstName lastName email phone lastLogin createdAt').limit(5).lean(),
             Subscription.findOne({ company: company._id }).populate('plan').lean(),
             User.countDocuments({ company: company._id, role: 'employee' }), Branch.countDocuments({ company: company._id }), Warehouse.countDocuments({ company: company._id }),
             User.countDocuments({ company: company._id, role: 'employee', isActive: true }),
             PlatformAuditLog.find({ company: company._id }).sort({ createdAt: -1 }).limit(20).select('action actorRole targetType outcome reason createdAt metadata').lean(),
-            PlatformSubscriptionHistory.find({ company: company._id }).sort({ createdAt: -1 }).limit(50).populate('actor', 'name email role').lean()
+            PlatformSubscriptionHistory.find({ company: company._id }).sort({ createdAt: -1 }).limit(50).populate('actor', 'name email role').lean(),
+            Branch.find({ company: company._id, isDeleted: { $ne: true } }).select('_id name code type isActive address.city').sort({ name: 1 }).lean(),
+            Warehouse.find({ company: company._id, isDeleted: { $ne: true } }).select('_id name code branch isCentral isDefault isActive address.city').populate('branch', 'name code').sort({ name: 1 }).lean()
         ]);
         const payments = subscription && (PLATFORM_ROLE_PERMISSIONS[req.platformAdmin.role] || []).some(permission => ['*', 'payment.read'].includes(permission)) ? await PlatformPayment.find({ company: company._id }).sort({ createdAt: -1 }).limit(20).select('reference amount currency method provider status createdAt verifiedAt').lean() : [];
-        res.json({ success: true, company: { ...company, employers, subscription, usage: { employeeCount, activeEmployeeCount, branchCount, warehouseCount }, platformEvents, subscriptionHistory, platformPayments: payments } });
+        res.json({ success: true, company: { ...company, employers, subscription, branches, warehouses, usage: { employeeCount, activeEmployeeCount, branchCount, warehouseCount }, platformEvents, subscriptionHistory, platformPayments: payments } });
     } catch (e) { next(e); }
 });
 
