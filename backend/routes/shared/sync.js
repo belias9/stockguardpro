@@ -25,6 +25,25 @@ function conflictResponse(res, error, serverRecord) {
     return res.status(409).json({ success: false, error, serverRecord });
 }
 
+// Cloud activation bootstrap for first startup with an empty local database.
+router.post('/activation', async (req, res, next) => {
+    try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'Activation bootstrap is available only on the cloud server' });
+        const signature = req.headers['x-sync-signature'];
+        const syncSecret = process.env.SYNC_SECRET;
+        if (!signature || !syncSecret || syncSecret.length < 32) return res.status(401).json({ success: false, error: 'Sync authentication is not configured' });
+        const expected = syncService.signPayload(req.body, syncSecret);
+        const supplied = Buffer.from(String(signature));
+        const expectedBytes = Buffer.from(expected);
+        if (supplied.length !== expectedBytes.length || !crypto.timingSafeEqual(supplied, expectedBytes)) return res.status(401).json({ success: false, error: 'Invalid signature' });
+        const { company, serverId, token } = req.body || {};
+        if (!mongoose.Types.ObjectId.isValid(company) || !String(serverId || '').trim() || !String(token || '').trim()) return res.status(400).json({ success: false, error: 'Valid company, server ID and activation token are required' });
+        const activation = await LocalServerActivation.findOne({ company, serverId: String(serverId).trim(), status: 'active', expiresAt: { $gt: new Date() } }).select('+tokenHash allowedBranches maxDevices expiresAt').lean();
+        if (!activation || !(await require('bcryptjs').compare(String(token).trim(), activation.tokenHash))) return res.status(403).json({ success: false, error: 'Local-server activation is invalid, expired, revoked or bound to another company/server' });
+        res.json({ success: true, activation: { allowedBranches: (activation.allowedBranches || []).map(String), maxDevices: activation.maxDevices || 10, expiresAt: activation.expiresAt } });
+    } catch (err) { next(err); }
+});
+
 // ============================================================
 // POST /api/sync/receive — CLOUD endpoint
 // Called by local server when online

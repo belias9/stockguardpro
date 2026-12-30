@@ -5,6 +5,7 @@ const LocalServerActivation = require('../models/LocalServerActivation');
 const Branch = require('../models/Branch');
 const Company = require('../models/company');
 const Subscription = require('../models/Subscription');
+const syncService = require('./syncService');
 
 const eligibleSubscription = ['trial', 'active', 'grace_period'];
 
@@ -58,12 +59,37 @@ async function validateLocalServer() {
     const token = String(process.env.LOCAL_ACTIVATION_TOKEN || '').trim();
     if (!serverId || !companyId || !token) throw new Error('LOCAL_SERVER_ID, LOCAL_COMPANY_ID and LOCAL_ACTIVATION_TOKEN are required for local mode');
     const activation = await LocalServerActivation.findOne({ company: companyId, serverId, status: 'active' }).select('+tokenHash');
-    if (!activation || !activation.expiresAt || activation.expiresAt <= new Date() || !(await bcrypt.compare(token, activation.tokenHash))) throw new Error('Local-server activation is invalid, expired, revoked or bound to another company/server');
-    activation.lastValidatedAt = new Date(); await activation.save();
-    process.env.LOCAL_ALLOWED_BRANCH_IDS = activation.allowedBranches.map(String).join(',');
-    process.env.LOCAL_ACTIVATION_ID = String(activation._id);
-    process.env.LOCAL_MAX_DEVICES = String(activation.maxDevices || 10);
-    return activation;
+    if (activation && activation.expiresAt && activation.expiresAt > new Date() && await bcrypt.compare(token, activation.tokenHash)) {
+        activation.lastValidatedAt = new Date(); await activation.save();
+        process.env.LOCAL_ALLOWED_BRANCH_IDS = activation.allowedBranches.map(String).join(',');
+        process.env.LOCAL_ACTIVATION_ID = String(activation._id);
+        process.env.LOCAL_MAX_DEVICES = String(activation.maxDevices || 10);
+        return activation;
+    }
+
+    // A fresh local database has no activation document yet. Validate the
+    // token against the cloud record and use the returned branch allow-list.
+    const cloudUrl = String(process.env.CLOUD_API_URL || '').trim().replace(/\/$/, '');
+    const body = { company: companyId, serverId, token };
+    if (cloudUrl) {
+        try {
+            const signature = syncService.signPayload(body, process.env.SYNC_SECRET);
+            const response = await fetch(`${cloudUrl}/sync/activation`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Sync-Signature': signature },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(10000)
+            });
+            if (response.ok) {
+                const result = await response.json();
+                const remote = result.activation || {};
+                process.env.LOCAL_ALLOWED_BRANCH_IDS = (remote.allowedBranches || []).map(String).join(',');
+                process.env.LOCAL_MAX_DEVICES = String(remote.maxDevices || 10);
+                return remote;
+            }
+        } catch (_) { /* use the standard activation error below */ }
+    }
+    throw new Error('Local-server activation is invalid, expired, revoked or bound to another company/server');
 }
 
 module.exports = { requestActivation, issueActivation, validateLocalServer };
