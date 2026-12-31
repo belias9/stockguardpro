@@ -288,6 +288,27 @@ async function pullChanges({ company, branch } = {}) {
     return { applied, duplicates, conflicts, cursor: (data.nextCursor ?? state.cloudCursor ?? 0) };
 }
 
+// Publish LAN clients to the cloud platform and receive the current block list.
+// Device records are intentionally kept local for enforcement, while the cloud
+// receives a presence mirror for Super Admin monitoring and control.
+async function publishDevicePresence() {
+    if (process.env.APP_MODE !== 'local' || !process.env.CLOUD_API_URL || !process.env.LOCAL_COMPANY_ID || !process.env.LOCAL_SERVER_ID || !process.env.LOCAL_ACTIVATION_ID) return { skipped: true };
+    const LocalServerDevice = require('../models/LocalServerDevice');
+    const devices = await LocalServerDevice.find({ activation: process.env.LOCAL_ACTIVATION_ID }).select('deviceId firstSeenAt lastSeenAt lastSeenIp userAgent lastUser blocked').lean();
+    const body = {
+        company: String(process.env.LOCAL_COMPANY_ID),
+        serverId: String(process.env.LOCAL_SERVER_ID),
+        activationId: String(process.env.LOCAL_ACTIVATION_ID),
+        devices: devices.map(device => ({ deviceId: device.deviceId, firstSeenAt: device.firstSeenAt, lastSeenAt: device.lastSeenAt, lastSeenIp: device.lastSeenIp, userAgent: device.userAgent, lastUser: device.lastUser ? String(device.lastUser) : null, blocked: Boolean(device.blocked) }))
+    };
+    const signature = signPayload(body, process.env.SYNC_SECRET);
+    const response = await fetch(`${String(process.env.CLOUD_API_URL).replace(/\/$/, '')}/sync/device-presence`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sync-Signature': signature }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`Device presence returned ${response.status}`);
+    const result = await response.json();
+    for (const deviceId of result.blockedDeviceIds || []) await LocalServerDevice.updateOne({ activation: process.env.LOCAL_ACTIVATION_ID, deviceId }, { $set: { blocked: true } });
+    return result;
+}
+
 // ============================================================
 // Retry failed queue items
 // ============================================================
@@ -355,6 +376,7 @@ function startSyncWorker() {
     setInterval(async () => {
         try {
             await flushQueue();
+            await publishDevicePresence();
             const companyIds = process.env.LOCAL_COMPANY_ID
                 ? [process.env.LOCAL_COMPANY_ID]
                 : await SyncQueue.distinct('company', { direction: 'outbound', status: { $in: ['pending', 'syncing'] } });
@@ -376,5 +398,6 @@ module.exports = {
     signPayload,
     recordCloudChange,
     pullChanges,
+    publishDevicePresence,
     getSyncState
 };

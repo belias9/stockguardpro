@@ -1,6 +1,6 @@
 class InventoryPage {
     constructor() { this.items = []; this.warehouses = []; this.stores = []; this.categories = []; this.units = []; this.filter = {}; }
-    canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true); }
+    canOperateStock() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager') || auth.user?.activeRoles?.includes('main_stock') || (auth.user?.activeRoles?.includes('stock') && auth.user?.isMainStock === true) || auth.user?.delegatedPermissions?.some(permission => permission.key === 'inventory.adjust' && permission.enabled); }
     canSetPrice() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager'); }
 
     async render(container, params = {}) {

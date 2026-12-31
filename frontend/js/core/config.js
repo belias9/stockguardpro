@@ -1,5 +1,5 @@
 const isLocalFrontend = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-const frontendDevPorts = new Set(['3000', '4173', '5173', '5500', '5501', '8080', '8081']);
+const frontendDevPorts = new Set(['3000', '4173', '5173', '5500', '5501', '8081']);
 const configuredApiUrl = String(window.STOCKGUARD_API_URL || '').trim().replace(/\/+$/, '');
 const configuredFallbackApiUrl = String(window.STOCKGUARD_API_FALLBACK_URL || '').trim().replace(/\/+$/, '');
 // Any non-dev-server page is served by the backend itself, including

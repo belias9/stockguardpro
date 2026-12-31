@@ -44,6 +44,31 @@ router.post('/activation', async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+// POST /api/sync/device-presence — mirror local LAN clients to the cloud
+router.post('/device-presence', async (req, res, next) => {
+    try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'Device presence is available only on the cloud server' });
+        const signature = req.headers['x-sync-signature'];
+        const syncSecret = process.env.SYNC_SECRET;
+        if (!signature || !syncSecret || syncSecret.length < 32) return res.status(401).json({ success: false, error: 'Sync authentication is not configured' });
+        const expected = syncService.signPayload(req.body, syncSecret);
+        const supplied = Buffer.from(String(signature));
+        const expectedBytes = Buffer.from(expected);
+        if (supplied.length !== expectedBytes.length || !crypto.timingSafeEqual(supplied, expectedBytes)) return res.status(401).json({ success: false, error: 'Invalid signature' });
+        const { company, serverId, activationId, devices } = req.body || {};
+        if (!mongoose.Types.ObjectId.isValid(company) || !serverId || !mongoose.Types.ObjectId.isValid(activationId) || !Array.isArray(devices)) return res.status(400).json({ success: false, error: 'Invalid device presence payload' });
+        const activation = await LocalServerActivation.findOne({ _id: activationId, company, serverId: String(serverId), status: 'active', expiresAt: { $gt: new Date() } }).lean();
+        if (!activation) return res.status(403).json({ success: false, error: 'Local-server activation is not authorized' });
+        const LocalServerDevice = require('../../models/LocalServerDevice');
+        for (const item of devices.slice(0, 10000)) {
+            if (!String(item.deviceId || '').trim()) continue;
+            await LocalServerDevice.findOneAndUpdate({ activation: activation._id, deviceId: String(item.deviceId).trim() }, { $set: { company, firstSeenAt: item.firstSeenAt || new Date(), lastSeenAt: item.lastSeenAt || new Date(), lastSeenIp: String(item.lastSeenIp || '').slice(0, 100), userAgent: String(item.userAgent || '').slice(0, 500), lastUser: mongoose.Types.ObjectId.isValid(item.lastUser) ? item.lastUser : null }, $setOnInsert: { blocked: false } }, { upsert: true, new: true });
+        }
+        const blockedDeviceIds = await LocalServerDevice.find({ activation: activation._id, blocked: true }).distinct('deviceId');
+        res.json({ success: true, blockedDeviceIds });
+    } catch (err) { next(err); }
+});
+
 // ============================================================
 // POST /api/sync/receive — CLOUD endpoint
 // Called by local server when online
