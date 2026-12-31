@@ -167,10 +167,13 @@ class AuthManager {
     }
 
     getAuthHeaders() {
+        const localDeviceId = localStorage.getItem('sgp_local_device_id') || (window.crypto?.randomUUID ? window.crypto.randomUUID() : `device-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+        localStorage.setItem('sgp_local_device_id', localDeviceId);
         return {
             'Content-Type': 'application/json',
             ...(this.token ? { 'Authorization': `Bearer ${this.token}` } : {}),
-            ...(this.selectedBranch ? { 'X-Branch-Id': this.selectedBranch.id } : {})
+            ...(this.selectedBranch ? { 'X-Branch-Id': this.selectedBranch.id } : {}),
+            'X-Device-ID': localDeviceId
         };
     }
 

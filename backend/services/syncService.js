@@ -309,6 +309,21 @@ async function publishDevicePresence() {
     return result;
 }
 
+async function syncPlatformConfig() {
+    if (process.env.APP_MODE !== 'local' || !process.env.CLOUD_API_URL || !process.env.LOCAL_COMPANY_ID || !process.env.LOCAL_SERVER_ID) return { skipped: true };
+    const body = { company: String(process.env.LOCAL_COMPANY_ID), serverId: String(process.env.LOCAL_SERVER_ID) };
+    const response = await fetch(`${String(process.env.CLOUD_API_URL).replace(/\/$/, '')}/sync/platform-config`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sync-Signature': signPayload(body, process.env.SYNC_SECRET) }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(`Platform config returned ${response.status}`);
+    const snapshot = await response.json();
+    const SubscriptionPlan = require('../models/SubscriptionPlan'); const Subscription = require('../models/Subscription'); const Company = require('../models/company');
+    const localPlans = new Map();
+    for (const remote of snapshot.plans || []) { const plan = await SubscriptionPlan.findOneAndUpdate({ key: remote.key }, { $set: { name: remote.name, supportLevel: remote.supportLevel, reportingLevel: remote.reportingLevel, features: remote.features || [], aiServices: remote.aiServices, limits: remote.limits || {}, prices: remote.prices || {}, active: remote.active !== false } }, { upsert: true, new: true, setDefaultsOnInsert: true }); localPlans.set(remote.key, plan); }
+    if (snapshot.subscription) { const localPlan = snapshot.subscription.plan?.key ? localPlans.get(snapshot.subscription.plan.key) || await SubscriptionPlan.findOne({ key: snapshot.subscription.plan.key }) : null; if (localPlan) await Subscription.findOneAndUpdate({ company: process.env.LOCAL_COMPANY_ID }, { $set: { plan: localPlan._id, billingCycle: snapshot.subscription.billingCycle, currency: snapshot.subscription.currency, status: snapshot.subscription.status, trialStartedAt: snapshot.subscription.trialStartedAt, trialEndsAt: snapshot.subscription.trialEndsAt, startedAt: snapshot.subscription.startedAt, expiresAt: snapshot.subscription.expiresAt, gracePeriodDays: snapshot.subscription.gracePeriodDays, accessPolicy: snapshot.subscription.accessPolicy } }, { upsert: true, new: true, setDefaultsOnInsert: true }); }
+    const selected = snapshot.subscription?.plan?.key ? (localPlans.get(snapshot.subscription.plan.key) || await SubscriptionPlan.findOne({ key: snapshot.subscription.plan.key }).lean()) : null;
+    if (selected) { const known = ['ai', 'ai_general_manager', 'whatsapp', 'sync', 'inventoryMode', 'customerWhatsApp', 'multiCurrency', 'local_server']; const enabled = new Set(selected.features || []); await Company.updateOne({ _id: process.env.LOCAL_COMPANY_ID }, { $set: { features: Object.fromEntries(known.map(key => [key, enabled.has(key)])), aiServices: selected.aiServices || [] } }); }
+    return { synced: true, plans: (snapshot.plans || []).length };
+}
+
 // ============================================================
 // Retry failed queue items
 // ============================================================
@@ -376,6 +391,7 @@ function startSyncWorker() {
     setInterval(async () => {
         try {
             await flushQueue();
+            await syncPlatformConfig();
             await publishDevicePresence();
             const companyIds = process.env.LOCAL_COMPANY_ID
                 ? [process.env.LOCAL_COMPANY_ID]
@@ -399,5 +415,6 @@ module.exports = {
     recordCloudChange,
     pullChanges,
     publishDevicePresence,
+    syncPlatformConfig,
     getSyncState
 };

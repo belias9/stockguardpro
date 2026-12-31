@@ -15,6 +15,9 @@ const schema = new mongoose.Schema({
     expiresAt: { type: Date, default: null },
     maxDevices: { type: Number, min: 1, max: 10000, default: 10 },
     lastValidatedAt: { type: Date, default: null },
+    lastHeartbeatAt: { type: Date, default: null },
+    installedVersion: { type: String, default: '', maxlength: 60 },
+    agentVersion: { type: String, default: '', maxlength: 60 },
     revokedAt: { type: Date, default: null },
     revokedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'PlatformAdmin', default: null },
     revocationReason: { type: String, maxlength: 500, default: '' }

@@ -29,6 +29,15 @@ router.post('/check', async (req, res, next) => {
     } catch (error) { next(error); }
 });
 
+router.post('/heartbeat', async (req, res, next) => {
+    try {
+        const activation = await authenticateAgent(req, res);
+        if (!activation) return res.status(403).json({ success: false, error: 'Update agent is not authorized' });
+        await LocalServerActivation.updateOne({ _id: activation._id }, { $set: { lastHeartbeatAt: new Date(), installedVersion: String(req.body.installedVersion || '').slice(0, 60), agentVersion: String(req.body.agentVersion || '').slice(0, 60) } });
+        res.json({ success: true, heartbeatAt: new Date().toISOString() });
+    } catch (error) { next(error); }
+});
+
 router.post('/report', async (req, res, next) => {
     try {
         const activation = await authenticateAgent(req, res);

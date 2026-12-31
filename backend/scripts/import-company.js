@@ -26,7 +26,8 @@ if (!input || !targetUri || !expectedCompanyId || !BSON.ObjectId.isValid(expecte
         for (const item of await db.listCollections({}, { nameOnly: true }).toArray()) {
             if (item.name.startsWith('system.')) continue;
             const count = await db.collection(item.name).countDocuments({}, { limit: 1 });
-            if (!count || ['healthsnapshots', 'subscriptionplans', 'softwarereleases', 'refreshtokens'].includes(item.name)) continue;
+            const collectionName = String(item.name).toLowerCase();
+            if (!count || ['healthsnapshots', 'subscriptionplans', 'softwarereleases', 'refreshtokens'].includes(collectionName)) continue;
             if (item.name === 'companies') {
                 const foreign = await db.collection(item.name).find({ _id: { $ne: id } }).limit(1).toArray();
                 if (foreign.length) throw new Error(`Refusing import: target contains another company (${item.name})`);
@@ -43,8 +44,9 @@ if (!input || !targetUri || !expectedCompanyId || !BSON.ObjectId.isValid(expecte
         for (const name of names) {
             const docs = data.collections[name];
             if (!docs.length) continue;
-            if (name === 'healthsnapshots') { console.log(`Skipped local operational collection ${name}`); continue; }
-            if (name === 'subscriptionplans') {
+            const collectionName = String(name).toLowerCase();
+            if (collectionName === 'healthsnapshots') { console.log(`Skipped local operational collection ${name}`); continue; }
+            if (collectionName === 'subscriptionplans') {
                 await db.collection(name).deleteMany({});
                 await db.collection(name).insertMany(docs, { ordered: true });
                 console.log(`Replaced local ${name} with ${docs.length} online records`);

@@ -44,6 +44,23 @@ router.post('/activation', async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+// Signed platform-control snapshot for an authorized local server.
+router.post('/platform-config', async (req, res, next) => {
+    try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'Platform configuration is available only on the cloud server' });
+        const signature = req.headers['x-sync-signature']; const secret = process.env.SYNC_SECRET;
+        if (!signature || !secret || secret.length < 32) return res.status(401).json({ success: false, error: 'Sync authentication is not configured' });
+        const expected = syncService.signPayload(req.body, secret); const supplied = Buffer.from(String(signature)); const expectedBytes = Buffer.from(expected);
+        if (supplied.length !== expectedBytes.length || !crypto.timingSafeEqual(supplied, expectedBytes)) return res.status(401).json({ success: false, error: 'Invalid signature' });
+        const { company, serverId } = req.body || {};
+        const activation = await LocalServerActivation.findOne({ company, serverId: String(serverId || ''), status: 'active', expiresAt: { $gt: new Date() } }).lean();
+        if (!activation) return res.status(403).json({ success: false, error: 'Local-server activation is not authorized' });
+        const Subscription = require('../../models/Subscription'); const SubscriptionPlan = require('../../models/SubscriptionPlan');
+        const [plans, subscription] = await Promise.all([SubscriptionPlan.find({}).lean(), Subscription.findOne({ company }).populate('plan').lean()]);
+        res.json({ success: true, plans, subscription: subscription ? { billingCycle: subscription.billingCycle, currency: subscription.currency, status: subscription.status, trialStartedAt: subscription.trialStartedAt, trialEndsAt: subscription.trialEndsAt, startedAt: subscription.startedAt, expiresAt: subscription.expiresAt, gracePeriodDays: subscription.gracePeriodDays, accessPolicy: subscription.accessPolicy, plan: subscription.plan ? { key: subscription.plan.key } : null } : null });
+    } catch (err) { next(err); }
+});
+
 // POST /api/sync/device-presence — mirror local LAN clients to the cloud
 router.post('/device-presence', async (req, res, next) => {
     try {

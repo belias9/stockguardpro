@@ -46,7 +46,7 @@ class InventoryPage {
 
     async exportStock(format) {
         try {
-            const headers = { Authorization: `Bearer ${auth.token}` }; if (auth.selectedBranch) headers['X-Branch-Id'] = auth.selectedBranch.id;
+            const headers = auth.getAuthHeaders();
             const response = await fetch(`${CONFIG.API_BASE_URL}/inventory/export.${format}?${qs(this.filter)}`, { headers, credentials: 'include' });
             if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Export failed'); }
             const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `stockguardpro-inventory.${format === 'csv' ? 'csv' : 'pdf'}`; link.click(); URL.revokeObjectURL(url);
