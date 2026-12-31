@@ -44,7 +44,11 @@ app.use(helmet({
             connectSrc: ["'self'", 'ws:', 'wss:'],
             fontSrc: ["'self'", 'https:', 'data:'],
             objectSrc: ["'none'"],
-            frameAncestors: ["'none'"]
+            frameAncestors: ["'none'"],
+            // The LAN server is intentionally HTTP-only. Do not upgrade its
+            // relative frontend assets to HTTPS, which would cause browsers
+            // to report ERR_SSL_PROTOCOL_ERROR on port 8080.
+            upgradeInsecureRequests: process.env.APP_MODE === 'local' ? null : []
         }
     } : false,
     crossOriginEmbedderPolicy: false
