@@ -143,6 +143,7 @@ async function createUser(req, data) {
         assignedWarehouses: role === 'employee' && Array.isArray(warehouseIds) ? warehouseIds : [],
         baseSalary: role === 'employee' ? (parseFloat(baseSalary) || 0) : 0,
         isMainStock: role === 'employee' && !!isMainStock,
+        syncOrigin: process.env.APP_MODE === 'local' ? 'local' : 'cloud',
         createdBy: req.user._id
     });
 

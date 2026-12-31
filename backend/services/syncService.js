@@ -325,6 +325,19 @@ async function syncPlatformConfig() {
     return { synced: true, plans: (snapshot.plans || []).length };
 }
 
+async function pushLocalUsers() {
+    if (process.env.APP_MODE !== 'local' || !process.env.CLOUD_API_URL || !process.env.LOCAL_COMPANY_ID || !process.env.LOCAL_SERVER_ID) return { skipped: true };
+    const User = require('../models/User'); const users = await User.find({ company: process.env.LOCAL_COMPANY_ID, syncOrigin: 'local' }).select('+password').select('company branch managedBranches assignedWarehouses firstName lastName email phone preferredLanguage password role roles activeRoles delegatedPermissions employerPermissions employeeId isMainStock isActive accountClosed closedAt closedReason emailVerified').lean();
+    if (!users.length) return { skipped: true, users: 0 };
+    const body = { company: String(process.env.LOCAL_COMPANY_ID), serverId: String(process.env.LOCAL_SERVER_ID), users };
+    const response = await fetch(`${String(process.env.CLOUD_API_URL).replace(/\/$/, '')}/sync/user-push`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Sync-Signature': signPayload(body, process.env.SYNC_SECRET) }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`User push returned ${response.status}`);
+    const result = await response.json();
+    for (const mapping of result.mappings || []) await User.updateOne({ _id: mapping.localId }, { $set: { employeeId: mapping.employeeId, syncOrigin: 'cloud', syncLastPushedAt: new Date() } });
+    await User.updateMany({ _id: { $in: users.map(user => user._id) } }, { $set: { syncOrigin: 'cloud', syncLastPushedAt: new Date() } });
+    return { pushed: users.length, mappings: (result.mappings || []).length };
+}
+
 // ============================================================
 // Retry failed queue items
 // ============================================================
@@ -392,6 +405,7 @@ function startSyncWorker() {
     setInterval(async () => {
         try {
             await flushQueue();
+            await pushLocalUsers();
             await syncPlatformConfig();
             await publishDevicePresence();
             const companyIds = process.env.LOCAL_COMPANY_ID
@@ -417,5 +431,6 @@ module.exports = {
     pullChanges,
     publishDevicePresence,
     syncPlatformConfig,
+    pushLocalUsers,
     getSyncState
 };

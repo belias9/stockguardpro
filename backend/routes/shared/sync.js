@@ -88,6 +88,33 @@ router.post('/device-presence', async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+router.post('/user-push', async (req, res, next) => {
+    try {
+        if (process.env.APP_MODE !== 'cloud') return res.status(404).json({ success: false, error: 'User push is available only on the cloud server' });
+        const signature = req.headers['x-sync-signature']; const secret = process.env.SYNC_SECRET;
+        if (!signature || !secret || secret.length < 32) return res.status(401).json({ success: false, error: 'Sync authentication is not configured' });
+        const expected = syncService.signPayload(req.body, secret); const supplied = Buffer.from(String(signature)); const expectedBytes = Buffer.from(expected);
+        if (supplied.length !== expectedBytes.length || !crypto.timingSafeEqual(supplied, expectedBytes)) return res.status(401).json({ success: false, error: 'Invalid signature' });
+        const { company, serverId, users = [] } = req.body || {}; const activation = await LocalServerActivation.findOne({ company, serverId: String(serverId || ''), status: 'active', expiresAt: { $gt: new Date() } }).lean();
+        if (!activation) return res.status(403).json({ success: false, error: 'Local-server activation is not authorized' });
+        const User = require('../../models/User'); const mappings = [];
+        const nextEmployeeId = async () => { for (let number = 1; number <= 999999; number++) { const id = `EMP-${String(number).padStart(4, '0')}`; if (!await User.exists({ company, role: 'employee', employeeId: id })) return id; } throw new Error('No employee IDs are available'); };
+        for (const item of users.slice(0, 1000)) {
+            if (!mongoose.Types.ObjectId.isValid(item._id) || !item.password || !item.email) continue;
+            let existing = await User.findOne({ _id: item._id, company }).select('_id employeeId email').lean();
+            if (!existing) existing = await User.findOne({ company, email: String(item.email).toLowerCase() }).select('_id employeeId email').lean();
+            let requestedId = item.employeeId ? String(item.employeeId).trim().toUpperCase() : null;
+            const employeeConflict = requestedId && item.role === 'employee' ? await User.findOne({ company, role: 'employee', employeeId: requestedId }).select('_id email').lean() : null;
+            if (!existing && employeeConflict && String(employeeConflict._id) !== String(item._id) && String(employeeConflict.email).toLowerCase() !== String(item.email).toLowerCase()) { const allocated = await nextEmployeeId(); mappings.push({ localId: String(item._id), employeeId: allocated }); requestedId = allocated; }
+            if (existing && requestedId && existing.employeeId !== requestedId && item.role === 'employee') requestedId = existing.employeeId;
+            const filter = existing ? { _id: existing._id } : { _id: item._id };
+            await User.findOneAndUpdate(filter, { $set: { company, branch: item.branch || null, managedBranches: item.managedBranches || [], assignedWarehouses: item.assignedWarehouses || [], firstName: item.firstName, lastName: item.lastName, email: String(item.email).toLowerCase(), phone: item.phone, preferredLanguage: item.preferredLanguage || 'en', password: item.password, role: item.role, roles: item.roles || [], activeRoles: item.activeRoles || [], delegatedPermissions: item.delegatedPermissions || [], employerPermissions: item.employerPermissions || [], employeeId: requestedId, isMainStock: Boolean(item.isMainStock), isActive: item.isActive !== false, accountClosed: Boolean(item.accountClosed), closedAt: item.closedAt || null, closedReason: item.closedReason || null, emailVerified: item.emailVerified !== false, syncOrigin: 'local', syncLastPushedAt: new Date() } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+        }
+        await LocalServerActivation.updateOne({ _id: activation._id }, { $set: { lastHeartbeatAt: new Date() } });
+        res.json({ success: true, mappings });
+    } catch (err) { next(err); }
+});
+
 // ============================================================
 // POST /api/sync/receive — CLOUD endpoint
 // Called by local server when online

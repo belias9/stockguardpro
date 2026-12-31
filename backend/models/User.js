@@ -219,6 +219,8 @@ const userSchema = new mongoose.Schema({
         type: String,
         default: null
     },
+    syncOrigin: { type: String, enum: ['cloud', 'local'], default: 'cloud', index: true },
+    syncLastPushedAt: { type: Date, default: null },
 
     // ============ Login tracking ============
     lastLogin: {
