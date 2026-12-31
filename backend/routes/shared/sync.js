@@ -55,9 +55,10 @@ router.post('/platform-config', async (req, res, next) => {
         const { company, serverId } = req.body || {};
         const activation = await LocalServerActivation.findOne({ company, serverId: String(serverId || ''), status: 'active', expiresAt: { $gt: new Date() } }).lean();
         if (!activation) return res.status(403).json({ success: false, error: 'Local-server activation is not authorized' });
-        const Subscription = require('../../models/Subscription'); const SubscriptionPlan = require('../../models/SubscriptionPlan');
-        const [plans, subscription] = await Promise.all([SubscriptionPlan.find({}).lean(), Subscription.findOne({ company }).populate('plan').lean()]);
-        res.json({ success: true, plans, subscription: subscription ? { billingCycle: subscription.billingCycle, currency: subscription.currency, status: subscription.status, trialStartedAt: subscription.trialStartedAt, trialEndsAt: subscription.trialEndsAt, startedAt: subscription.startedAt, expiresAt: subscription.expiresAt, gracePeriodDays: subscription.gracePeriodDays, accessPolicy: subscription.accessPolicy, plan: subscription.plan ? { key: subscription.plan.key } : null } : null });
+        const Subscription = require('../../models/Subscription'); const SubscriptionPlan = require('../../models/SubscriptionPlan'); const User = require('../../models/User');
+        const [plans, subscription, users] = await Promise.all([SubscriptionPlan.find({}).lean(), Subscription.findOne({ company }).populate('plan').lean(), User.find({ company }).select('+password').select('company branch managedBranches assignedWarehouses firstName lastName email phone preferredLanguage password role roles activeRoles delegatedPermissions employerPermissions employeeId isMainStock isActive accountClosed closedAt closedReason lastLogin emailVerified').lean()]);
+        await LocalServerActivation.updateOne({ _id: activation._id }, { $set: { lastHeartbeatAt: new Date() } });
+        res.json({ success: true, heartbeatAt: new Date().toISOString(), plans, users, subscription: subscription ? { billingCycle: subscription.billingCycle, currency: subscription.currency, status: subscription.status, trialStartedAt: subscription.trialStartedAt, trialEndsAt: subscription.trialEndsAt, startedAt: subscription.startedAt, expiresAt: subscription.expiresAt, gracePeriodDays: subscription.gracePeriodDays, accessPolicy: subscription.accessPolicy, plan: subscription.plan ? { key: subscription.plan.key } : null } : null });
     } catch (err) { next(err); }
 });
 
@@ -76,6 +77,7 @@ router.post('/device-presence', async (req, res, next) => {
         if (!mongoose.Types.ObjectId.isValid(company) || !serverId || !mongoose.Types.ObjectId.isValid(activationId) || !Array.isArray(devices)) return res.status(400).json({ success: false, error: 'Invalid device presence payload' });
         const activation = await LocalServerActivation.findOne({ _id: activationId, company, serverId: String(serverId), status: 'active', expiresAt: { $gt: new Date() } }).lean();
         if (!activation) return res.status(403).json({ success: false, error: 'Local-server activation is not authorized' });
+        await LocalServerActivation.updateOne({ _id: activation._id }, { $set: { lastHeartbeatAt: new Date() } });
         const LocalServerDevice = require('../../models/LocalServerDevice');
         for (const item of devices.slice(0, 10000)) {
             if (!String(item.deviceId || '').trim()) continue;
