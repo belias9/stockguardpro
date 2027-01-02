@@ -1,6 +1,6 @@
 const express = require('express');
 const { body, validationResult } = require('express-validator');
-const { protect, requireRecentReauth } = require('../../middleware/auth');
+const { protect, requireReportAccountingAccess } = require('../../middleware/auth');
 const AccountingEntry = require('../../models/AccountingEntry');
 const Branch = require('../../models/Branch');
 const audit = require('../../utils/auditHelper');
@@ -23,7 +23,7 @@ const { parseStatementCsv, findStatementMatches, matchStatementLine } = require(
 
 const router = express.Router();
 router.use(protect);
-router.use(requireRecentReauth);
+router.use(requireReportAccountingAccess('accounting'));
 router.use(async (req, res, next) => {
     const bankStatementPaths = ['/bank-reconciliations', '/bank-reconciliations/import', '/bank-reconciliations/statement-import', '/bank-reconciliations/commit'];
     if (req.method !== 'POST' || !bankStatementPaths.includes(req.path) || req.user.role === 'employer' || !req.body?.bankAccountId) return next();

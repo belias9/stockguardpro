@@ -58,6 +58,9 @@ const companySchema = new mongoose.Schema({
         minlength: [8, 'Password must be at least 8 characters'],
         select: false  // never returned by default
     },
+    // Optional employer-controlled password for financial reports/accounting.
+    // Kept separate from both the company login password and user passwords.
+    reportAccountingSecurityPassword: { type: String, select: false, default: '' },
 
     // ============ Address ============
     address: {
@@ -155,6 +158,10 @@ const companySchema = new mongoose.Schema({
             users: { type: Boolean, default: false },
             taskPermissions: { type: Boolean, default: false },
             applications: { type: Boolean, default: false }
+        },
+        reportAccountingSecurity: {
+            enabled: { type: Boolean, default: false },
+            scope: { type: String, enum: ['reports', 'accounting', 'both'], default: 'both' }
         },
         // Maximum active company users assigned to each employee function.
         // Zero means unlimited. Existing users are preserved if a limit is lowered.

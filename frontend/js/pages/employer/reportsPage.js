@@ -1,6 +1,6 @@
 class ReportsPage {
     async render(container) {
-        if (!await auth.ensureSensitiveAccess('financial reports')) { container.innerHTML = ui.errorState('Password verification is required to view financial reports.'); return; }
+        if (!await auth.ensureSensitiveAccess('reports')) { container.innerHTML = ui.errorState('The Reports section password is required.'); return; }
         container.innerHTML = `
             <div class="grid-2 mb-4">
                 <div class="card">

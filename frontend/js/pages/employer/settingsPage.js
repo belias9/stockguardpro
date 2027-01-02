@@ -5,9 +5,10 @@ class SettingsPage {
         if (auth.user?.role !== 'employer') return this.renderEmployee(container);
         container.innerHTML = ui.loader();
         try {
-            const [res, profile, subscription, branchResult, warehouseResult, inactiveBranchResult, inactiveWarehouseResult, deletedBranchResult, deletedWarehouseResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list({ isActive: true, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: true, isDeleted: false, allBranches: true }).catch(() => ({ warehouses: [] })), branchesApi.list({ isActive: false, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: false, isDeleted: false, allBranches: true }).catch(() => ({ warehouses: [] })), branchesApi.list({ isDeleted: true }).catch(() => ({ branches: [] })), warehousesApi.list({ isDeleted: true, allBranches: true }).catch(() => ({ warehouses: [] }))]);
+            const [res, profile, subscription, branchResult, warehouseResult, inactiveBranchResult, inactiveWarehouseResult, deletedBranchResult, deletedWarehouseResult, securityResult] = await Promise.all([settingsApi.get(), api.get('/company/profile'), subscriptionApi.current().catch(() => ({ subscription: null })), branchesApi.list({ isActive: true, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: true, isDeleted: false, allBranches: true }).catch(() => ({ warehouses: [] })), branchesApi.list({ isActive: false, isDeleted: false }).catch(() => ({ branches: [] })), warehousesApi.list({ isActive: false, isDeleted: false, allBranches: true }).catch(() => ({ warehouses: [] })), branchesApi.list({ isDeleted: true }).catch(() => ({ branches: [] })), warehousesApi.list({ isDeleted: true, allBranches: true }).catch(() => ({ warehouses: [] })), api.get('/company/report-accounting-security').catch(() => ({ security: { enabled: false, scope: 'both', passwordSet: false } }))]);
             this.customization = res.customization;
             this.companyProfile = profile.company;
+            this.reportAccountingSecurity = securityResult.security || { enabled: false, scope: 'both', passwordSet: false };
             this.subscription = subscription.subscription;
             this.branches = (branchResult.branches || []).filter(branch => branch.isActive);
             this.warehouses = (warehouseResult.warehouses || []).filter(warehouse => warehouse.isActive);
@@ -55,6 +56,21 @@ class SettingsPage {
         if (newPassword.length < 8) return ui.showToast('warning', 'Validation', 'The new company password must be at least 8 characters.');
         try { const result = await api.post('/company/password-change-request', { currentPassword, newPassword }); ui.showToast('success', 'Request submitted', result.message); document.getElementById('company-current-password').value = ''; document.getElementById('company-new-password').value = ''; }
         catch (err) { ui.showToast('error', 'Password request failed', err.message); }
+    }
+
+    async saveReportAccountingSecurity() {
+        const enabled = document.getElementById('ra-security-enabled')?.checked;
+        const scope = document.getElementById('ra-security-scope')?.value || 'both';
+        const password = document.getElementById('ra-security-password')?.value || '';
+        if (enabled && !this.reportAccountingSecurity.passwordSet && password.length < 8) return ui.showToast('warning', 'Password required', 'Enter at least 8 characters for the section password.');
+        try { const result = await api.put('/company/report-accounting-security', { enabled, scope, password }); this.reportAccountingSecurity = result.security; auth.sensitiveReauthToken = null; ui.showToast('success', 'Security saved', enabled ? 'The selected section(s) now require the separate section password.' : 'Section password protection is disabled.'); await this.render(document.getElementById('page-content')); }
+        catch (err) { ui.showToast('error', 'Could not save security setting', err.message); }
+    }
+
+    async resetReportAccountingSecurity() {
+        if (!confirm('Reset the Reports and Accounting section password and disable this protection?')) return;
+        try { const result = await api.put('/company/report-accounting-security', { enabled: false, scope: 'both', reset: true }); this.reportAccountingSecurity = result.security; auth.sensitiveReauthToken = null; ui.showToast('success', 'Section password reset', 'Reports and Accounting no longer require the section password.'); await this.render(document.getElementById('page-content')); }
+        catch (err) { ui.showToast('error', 'Could not reset section password', err.message); }
     }
 
     deactivateBranch(id) {
@@ -111,6 +127,7 @@ class SettingsPage {
                 </div>
             </div>
             <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-lock"></i> Company Login Security</h3></div><div class="card-body"><p class="text-secondary">Company password changes require approval from the platform Super Admin. The Super Admin never sees the password.</p><div class="grid-2 gap-3"><div class="form-group"><label>Current company password</label><input type="password" id="company-current-password" autocomplete="current-password"></div><div class="form-group"><label>New company password</label><input type="password" id="company-new-password" minlength="8" autocomplete="new-password"></div></div><button class="btn btn-primary" onclick="pageSettings.requestCompanyPasswordChange()"><i class="fas fa-paper-plane"></i> Request Password Change</button></div></div>
+            <div class="card mb-4"><div class="card-header"><h3><i class="fas fa-shield-alt"></i> Reports and Accounting Security</h3></div><div class="card-body"><p class="text-secondary">Use a separate password for these sections. It is independent from the employer login password and works online and on an activated local server.</p><div class="form-group"><label class="flex items-center gap-2"><input type="checkbox" id="ra-security-enabled" ${this.reportAccountingSecurity.enabled ? 'checked' : ''}> Require a section password</label></div><div class="form-group"><label>Protected sections</label><select id="ra-security-scope"><option value="reports" ${this.reportAccountingSecurity.scope === 'reports' ? 'selected' : ''}>Reports only</option><option value="accounting" ${this.reportAccountingSecurity.scope === 'accounting' ? 'selected' : ''}>Accounting only</option><option value="both" ${this.reportAccountingSecurity.scope === 'both' ? 'selected' : ''}>Reports and Accounting</option></select></div><div class="form-group"><label>${this.reportAccountingSecurity.passwordSet ? 'New section password' : 'Section password'}</label><input type="password" id="ra-security-password" minlength="8" autocomplete="new-password" placeholder="Minimum 8 characters"></div><button class="btn btn-primary" onclick="pageSettings.saveReportAccountingSecurity()"><i class="fas fa-save"></i> Save security setting</button> <button class="btn btn-secondary" onclick="pageSettings.resetReportAccountingSecurity()"><i class="fas fa-undo"></i> Reset password and disable</button><p class="text-muted text-sm mt-2">${this.reportAccountingSecurity.passwordSet ? 'A section password is set.' : 'No section password is set.'}</p></div></div>
             <div class="card mb-4" id="company-locations">
                 <div class="card-header"><h3><i class="fas fa-code-branch"></i> Branches and Warehouses</h3></div>
                 <div class="card-body"><p class="text-secondary">Deactivate an active branch or warehouse without deleting its historical records. Deactivation requires Super Admin approval.</p>

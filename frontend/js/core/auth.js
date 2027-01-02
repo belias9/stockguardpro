@@ -79,13 +79,17 @@ class AuthManager {
 
     async ensureSensitiveAccess(section = 'sensitive information') {
         if (this.sensitiveReauthToken) return true;
-        const password = window.prompt(`Enter your password to open ${section}. This verification lasts 10 minutes.`);
+        const key = section === 'accounting' ? 'accounting' : 'reports';
+        let policy;
+        try { policy = (await api.get('/company/report-accounting-security/status')).security; } catch (_) { policy = null; }
+        if (!policy?.enabled || (policy.scope !== 'both' && policy.scope !== key)) return true;
+        const password = window.prompt(`Enter the section password to open ${section}. This access lasts 10 minutes.`);
         if (!password) return false;
         try {
-            const res = await fetch(`${CONFIG.API_BASE_URL}/auth/reauth`, { method: 'POST', credentials: 'include', headers: this.getAuthHeaders(), body: JSON.stringify({ password }) });
+            const res = await fetch(`${CONFIG.API_BASE_URL}/company/report-accounting-security/verify`, { method: 'POST', credentials: 'include', headers: this.getAuthHeaders(), body: JSON.stringify({ password, section: key }) });
             const data = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(data.error || 'Password verification failed');
-            this.sensitiveReauthToken = data.reauthToken;
+            if (!res.ok) throw new Error(data.error || 'Section password verification failed');
+            this.sensitiveReauthToken = data.token;
             return true;
         } catch (err) { if (window.ui?.showToast) ui.showToast('error', 'Access denied', err.message); return false; }
     }

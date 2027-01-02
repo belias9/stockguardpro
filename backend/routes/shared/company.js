@@ -1,5 +1,7 @@
 const express = require('express');
 const router = express.Router();
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const { protect, authorize } = require('../../middleware/auth');
 const Company = require('../../models/company');
 const auditHelper = require('../../utils/auditHelper');
@@ -41,7 +43,57 @@ router.get('/languages', protect, async (req, res, next) => {
     } catch (err) { next(err); }
 });
 
+// The policy status is safe for any authenticated user; the password hash is never returned.
+router.get('/report-accounting-security/status', protect, async (req, res, next) => {
+    try {
+        const company = await Company.findById(req.user.company).select('settings.reportAccountingSecurity').lean();
+        res.json({ success: true, security: company?.settings?.reportAccountingSecurity || { enabled: false, scope: 'both' } });
+    } catch (err) { next(err); }
+});
+
+router.post('/report-accounting-security/verify', protect, async (req, res, next) => {
+    try {
+        const section = String(req.body.section || '');
+        if (!['reports', 'accounting'].includes(section)) return res.status(400).json({ success: false, error: 'Invalid protected section' });
+        const company = await Company.findById(req.user.company).select('+reportAccountingSecurityPassword').lean();
+        const policy = company?.settings?.reportAccountingSecurity;
+        if (!policy?.enabled || (policy.scope !== 'both' && policy.scope !== section)) return res.json({ success: true, notRequired: true });
+        if (!company.reportAccountingSecurityPassword || !(await bcrypt.compare(String(req.body.password || ''), company.reportAccountingSecurityPassword))) return res.status(401).json({ success: false, error: 'Incorrect section password' });
+        const sections = policy.scope === 'both' ? ['reports', 'accounting'] : [policy.scope];
+        const token = jwt.sign({ id: req.user._id, companyId: req.user.company, purpose: 'report_accounting_access', sections }, process.env.JWT_SECRET, { expiresIn: '10m' });
+        res.json({ success: true, token, expiresIn: 600 });
+    } catch (err) { next(err); }
+});
+
 router.use(protect, authorize('employer'));
+
+router.get('/report-accounting-security', async (req, res, next) => {
+    try {
+        const company = await Company.findById(req.user.company).select('settings.reportAccountingSecurity +reportAccountingSecurityPassword').lean();
+        res.json({ success: true, security: { ...(company?.settings?.reportAccountingSecurity || { enabled: false, scope: 'both' }), passwordSet: Boolean(company?.reportAccountingSecurityPassword) } });
+    } catch (err) { next(err); }
+});
+
+router.put('/report-accounting-security', async (req, res, next) => {
+    try {
+        const enabled = Boolean(req.body.enabled);
+        const scope = String(req.body.scope || 'both');
+        if (!['reports', 'accounting', 'both'].includes(scope)) return res.status(400).json({ success: false, error: 'Choose reports, accounting, or both' });
+        const company = await Company.findById(req.user.company).select('+reportAccountingSecurityPassword');
+        if (!company) return res.status(404).json({ success: false, error: 'Company not found' });
+        const password = String(req.body.password || '');
+        if (req.body.reset === true) company.reportAccountingSecurityPassword = '';
+        if (password) {
+            if (password.length < 8) return res.status(400).json({ success: false, error: 'Section password must be at least 8 characters' });
+            company.reportAccountingSecurityPassword = await bcrypt.hash(password, 12);
+        } else if (enabled && !company.reportAccountingSecurityPassword) return res.status(400).json({ success: false, error: 'Set a section password before enabling protection' });
+        company.set('settings.reportAccountingSecurity.enabled', enabled);
+        company.set('settings.reportAccountingSecurity.scope', scope);
+        await company.save();
+        await auditHelper.log(req, { action: 'REPORT_ACCOUNTING_SECURITY_UPDATED', entityType: 'Company', entityId: company._id, entityName: company.name, changes: { enabled, scope, passwordChanged: Boolean(password) } });
+        res.json({ success: true, security: { enabled, scope, passwordSet: Boolean(company.reportAccountingSecurityPassword) } });
+    } catch (err) { next(err); }
+});
 
 router.post('/local-server-activation/request', async (req, res, next) => {
     try {

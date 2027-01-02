@@ -76,9 +76,10 @@ class ApiClient {
             const res = await fetch(url, config);
             const data = await res.json().catch(() => ({}));
 
-            if (res.status === 428 && data.code === 'REAUTH_REQUIRED' && !options.skipReauth) {
+            if (res.status === 428 && ['REAUTH_REQUIRED', 'REPORT_ACCOUNTING_PASSWORD_REQUIRED'].includes(data.code) && !options.skipReauth) {
                 auth.sensitiveReauthToken = null;
-                const granted = await auth.ensureSensitiveAccess('this protected section');
+                const section = endpoint.startsWith('/accounting') ? 'accounting' : 'reports';
+                const granted = await auth.ensureSensitiveAccess(section);
                 if (granted) return this.request(endpoint, { ...options, skipReauth: true });
             }
 

@@ -16,6 +16,21 @@ const requireRecentReauth = (req, res, next) => {
     } catch (_) { return res.status(428).json({ success: false, error: 'Password verification has expired', code: 'REAUTH_REQUIRED' }); }
 };
 
+const requireReportAccountingAccess = (section) => async (req, res, next) => {
+    try {
+        const Company = require('../models/company');
+        const company = await Company.findById(req.user.company).select('settings.reportAccountingSecurity reportAccountingSecurityPassword');
+        const policy = company?.settings?.reportAccountingSecurity;
+        if (!policy?.enabled || (policy.scope !== 'both' && policy.scope !== section)) return next();
+        const token = String(req.headers['x-report-accounting-token'] || '').trim();
+        if (!token) return res.status(428).json({ success: false, error: 'Section password is required', code: 'REPORT_ACCOUNTING_PASSWORD_REQUIRED' });
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (decoded.purpose !== 'report_accounting_access' || String(decoded.id) !== String(req.user._id) || String(decoded.companyId) !== String(req.user.company) || !decoded.sections?.includes(section)) throw new Error('Invalid section password token');
+        next();
+    } catch (_) { return res.status(428).json({ success: false, error: 'Section password has expired', code: 'REPORT_ACCOUNTING_PASSWORD_REQUIRED' }); }
+};
+
 // ============================================================
 // protect — verify JWT, attach req.user
 // ============================================================
@@ -295,4 +310,4 @@ const authorizeBranch = async (req, res, next) => {
     }
 };
 
-module.exports = { protect, requireRecentReauth, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };
+module.exports = { protect, requireRecentReauth, requireReportAccountingAccess, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };
