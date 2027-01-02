@@ -205,6 +205,11 @@ router.put('/profile', protect, [
             user.preferredLanguage = language;
         }
         await user.save();
+        if (process.env.APP_MODE === 'local') {
+            // Push profile changes immediately; the background worker remains
+            // the retry path when the cloud is temporarily unavailable.
+            require('../../services/syncService').pushLocalUsers().catch(() => {});
+        }
         res.json({ success: true, user: user.toPublicJSON() });
     } catch (err) { next(err); }
 });

@@ -248,6 +248,9 @@ async function updateUser(req, id, data) {
     if (process.env.APP_MODE === 'local') user.syncOrigin = 'local';
 
     await user.save();
+    if (process.env.APP_MODE === 'local') {
+        require('./syncService').pushLocalUsers().catch(() => {});
+    }
 
     await auditHelper.log(req, {
         action: 'USER_UPDATE',
