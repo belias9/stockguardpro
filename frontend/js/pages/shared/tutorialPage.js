@@ -125,7 +125,7 @@ class TutorialPage {
         this.container = container;
         try {
             const result = await api.get('/platform/tutorial-videos');
-            this.videos = (result.videos || []).reduce((groups, video) => { (groups[video.role] ||= []).push(video); return groups; }, {});
+            this.videos = (result.videos || []).reduce((groups, video) => { groups[video.role] = groups[video.role] || []; groups[video.role].push(video); return groups; }, {});
         } catch (error) { this.videos = {}; console.warn('Workflow tutorial videos could not be loaded:', error.message); }
         const roles = this.availableRoles();
         if (!roles.includes(this.roleKey)) this.roleKey = roles[0] || 'employee';

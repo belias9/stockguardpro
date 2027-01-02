@@ -38,7 +38,7 @@ class GovernancePage {
         const currency = `${this.profitShareData.currency || 'XAF'} `;
         box.innerHTML = `<div class="table-container"><table><thead><tr><th>Month</th><th>Company gross profit</th><th>Estimated ${utils.escapeHtml(selected?.name || 'shareholder')} share</th></tr></thead><tbody>${this.profitShareData.months.map(row => `<tr><td>${utils.escapeHtml(row.month)}</td><td>${ui.formatCurrency(row.grossProfit, currency)}</td><td>${ui.formatCurrency(shares.get(row.month) || 0, currency)}</td></tr>`).join('')}</tbody></table></div>`;
     }
-    addShareholder(value = {}) { this.shareholders ||= []; this.shareholders.push({ name: '', email: '', shares: 0, ownershipPercent: 0, votingPercent: 0, ...value }); this.renderShareholders(); }
+    addShareholder(value = {}) { this.shareholders = this.shareholders || []; this.shareholders.push({ name: '', email: '', shares: 0, ownershipPercent: 0, votingPercent: 0, ...value }); this.renderShareholders(); }
     renderInvitations(invitations) {
         const box = document.getElementById('gov-invitations'); if (!box) return;
         this.invitations = invitations;
