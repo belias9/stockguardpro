@@ -6,6 +6,16 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const logger = require('../utils/logger');
 
+const requireRecentReauth = (req, res, next) => {
+    const token = String(req.headers['x-reauth-token'] || '').trim();
+    if (!token) return res.status(428).json({ success: false, error: 'Password verification is required', code: 'REAUTH_REQUIRED' });
+    try {
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        if (decoded.purpose !== 'sensitive_reauth' || String(decoded.id) !== String(req.user?._id) || String(decoded.companyId) !== String(req.user?.company)) throw new Error('Invalid re-authentication token');
+        next();
+    } catch (_) { return res.status(428).json({ success: false, error: 'Password verification has expired', code: 'REAUTH_REQUIRED' }); }
+};
+
 // ============================================================
 // protect — verify JWT, attach req.user
 // ============================================================
@@ -285,4 +295,4 @@ const authorizeBranch = async (req, res, next) => {
     }
 };
 
-module.exports = { protect, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };
+module.exports = { protect, requireRecentReauth, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };

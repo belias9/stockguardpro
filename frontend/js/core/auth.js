@@ -6,6 +6,7 @@ class AuthManager {
         this.company = null;
         this.selectedBranch = null;
         this.isAuthenticated = false;
+        this.sensitiveReauthToken = null;
     }
 
     init() {
@@ -74,6 +75,19 @@ class AuthManager {
         } catch (err) {
             return { success: false, error: err.message };
         }
+    }
+
+    async ensureSensitiveAccess(section = 'sensitive information') {
+        if (this.sensitiveReauthToken) return true;
+        const password = window.prompt(`Enter your password to open ${section}. This verification lasts 10 minutes.`);
+        if (!password) return false;
+        try {
+            const res = await fetch(`${CONFIG.API_BASE_URL}/auth/reauth`, { method: 'POST', credentials: 'include', headers: this.getAuthHeaders(), body: JSON.stringify({ password }) });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Password verification failed');
+            this.sensitiveReauthToken = data.reauthToken;
+            return true;
+        } catch (err) { if (window.ui?.showToast) ui.showToast('error', 'Access denied', err.message); return false; }
     }
 
     async registerCompany(companyData) {
@@ -163,6 +177,7 @@ class AuthManager {
         this.company = null;
         this.selectedBranch = null;
         this.isAuthenticated = false;
+        this.sensitiveReauthToken = null;
         Object.values(CONFIG.STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
     }
 
@@ -173,6 +188,7 @@ class AuthManager {
             'Content-Type': 'application/json',
             ...(this.token ? { 'Authorization': `Bearer ${this.token}` } : {}),
             ...(this.selectedBranch ? { 'X-Branch-Id': this.selectedBranch.id } : {}),
+            ...(this.sensitiveReauthToken ? { 'X-Reauth-Token': this.sensitiveReauthToken } : {}),
             'X-Device-ID': localDeviceId
         };
     }

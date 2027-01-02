@@ -36,6 +36,7 @@ class AccountingPage {
         return auth.user.role === 'employer' || auth.user.activeRoles?.includes('accounting') || (auth.user.delegatedPermissions || []).some(p => p.enabled && p.key === 'accounting.approve');
     }
     async render(container) {
+        if (!await auth.ensureSensitiveAccess('Accounting')) { container.innerHTML = ui.errorState('Password verification is required to view accounting.'); return; }
         const employer = auth.user.role === 'employer';
         const cashier = this.isCashier();
         container.innerHTML = `<div class="page-header"><div><h1>${cashier ? 'Customer Credit & Branch Expenses' : 'Accounting'}</h1><p class="text-secondary">${cashier ? 'Record customer credit activity and submit expenses for your branch.' : 'Review company finances, branch expenses, customer credit and loans.'}</p></div></div>

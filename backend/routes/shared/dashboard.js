@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect } = require('../../middleware/auth');
+const { protect, requireRecentReauth } = require('../../middleware/auth');
 const dashboardService = require('../../services/dashboardService');
 
 router.use(protect);
@@ -19,12 +19,12 @@ router.get('/employee-dashboard', async (req, res, next) => {
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/structure-value', async (req, res, next) => {
+router.get('/structure-value', requireRecentReauth, async (req, res, next) => {
     try { res.json({ success: true, ...(await dashboardService.getStructureValueReport(req, req.query)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/company-value', async (req, res, next) => {
+router.get('/company-value', requireRecentReauth, async (req, res, next) => {
     try { res.json({ success: true, ...(await dashboardService.getCompanyValueReport(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });

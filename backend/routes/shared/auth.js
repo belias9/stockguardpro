@@ -163,6 +163,11 @@ router.put('/change-password', protect, [
     }
 });
 
+router.post('/reauth', protect, [body('password').notEmpty().withMessage('Password required')], validate, async (req, res, next) => {
+    try { res.json({ success: true, ...(await authService.reauthenticate(req, req.body.password)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 router.get('/profile', protect, async (req, res, next) => {
     try {
         const User = require('../../models/User');

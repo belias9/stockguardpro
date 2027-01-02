@@ -39,7 +39,8 @@ app.use(helmet({
         directives: {
             defaultSrc: ["'self'"],
             scriptSrc: ["'self'"],
-            styleSrc: ["'self'", "'unsafe-inline'"],
+            scriptSrcAttr: process.env.APP_MODE === 'local' ? ["'unsafe-inline'"] : ["'none'"],
+            styleSrc: ["'self'", "'unsafe-inline'", 'https://cdnjs.cloudflare.com'],
             imgSrc: ["'self'", 'data:', 'https:'],
             connectSrc: ["'self'", 'ws:', 'wss:'],
             fontSrc: ["'self'", 'https:', 'data:'],
@@ -51,7 +52,8 @@ app.use(helmet({
             upgradeInsecureRequests: process.env.APP_MODE === 'local' ? null : []
         }
     } : false,
-    crossOriginEmbedderPolicy: false
+    crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: process.env.APP_MODE === 'local' ? false : undefined
 }));
 
 app.disable('x-powered-by');
@@ -72,12 +74,20 @@ app.use('/uploads/logos', express.static(path.join(__dirname, 'uploads', 'logos'
 // 2. CORS
 // ============================================================
 const configuredClientOrigins = [...new Set([process.env.CLIENT_URL, ...(process.env.CLIENT_URLS || '').split(',')].map(value => String(value || '').trim().replace(/\/$/, '')).filter(Boolean))];
+function isLocalLanOrigin(value) {
+    try {
+        const url = new URL(String(value));
+        if (url.protocol !== 'http:') return false;
+        const host = url.hostname;
+        return host === 'localhost' || host === '127.0.0.1' || /^10\.(?:\d{1,3}\.){2}\d{1,3}$/.test(host) || /^192\.168\.(?:\d{1,3}\.)\d{1,3}$/.test(host) || /^172\.(?:1[6-9]|2\d|3[0-1])\.(?:\d{1,3}\.)\d{1,3}$/.test(host);
+    } catch (_) { return false; }
+}
 app.use(cors({
     // During local development, allow the browser's current origin so staff
     // can use the app from another device on the same LAN. Production remains
     // restricted to the configured frontend origin.
     origin: (origin, callback) => {
-        if (!origin || configuredClientOrigins.includes(String(origin).replace(/\/$/, ''))
+        if (!origin || configuredClientOrigins.includes(String(origin).replace(/\/$/, '')) || (process.env.APP_MODE === 'local' && isLocalLanOrigin(origin))
              || process.env.NODE_ENV !== 'production') {
             return callback(null, true);
         }

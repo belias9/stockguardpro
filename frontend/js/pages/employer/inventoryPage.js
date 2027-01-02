@@ -4,7 +4,7 @@ class InventoryPage {
     canSetPrice() { return auth.user?.role === 'employer' || auth.user?.activeRoles?.includes('manager'); }
 
     async render(container, params = {}) {
-        this.filter = params.storeId ? { storeId: params.storeId } : {};
+        this.filter = params.storeId ? { storeId: params.storeId } : (params.warehouseId ? { warehouseId: params.warehouseId } : {});
         container.innerHTML = `
             <div class="card">
                 <div class="card-header">
@@ -85,6 +85,7 @@ class InventoryPage {
             { icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageInventory.showEdit' },
             { icon: 'fa-sliders-h', title: 'Adjust', class: 'text-warning', handler: 'pageInventory.showAdjust' }
             ] : []),
+            ...(this.canSetPrice() ? [{ icon: 'fa-tag', title: 'Set selling price', class: 'text-success', handler: 'pageInventory.showSetSellingPrice' }] : []),
             { icon: 'fa-history', title: 'Transfer details', class: 'text-info', handler: 'pageInventory.showTransferDetails' }
         ];
         c.innerHTML = ui.generateTable(headers, this.items, { actions });

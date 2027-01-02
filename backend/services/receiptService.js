@@ -741,18 +741,24 @@ async function confirmRefundReturn(req, id) {
     if (!refund || refund.refundWorkflow?.state !== 'approved') throw { status: 404, message: 'Approved refund not found' };
     if (req.user.role !== 'employer' && !req.user.activeRoles?.includes('manager')) throw { status: 403, message: 'Only the source location manager or employer can confirm returned goods' };
     if (req.user.role !== 'employer' && String(refund.branch) !== String(req.user.branch)) throw { status: 403, message: 'Return must be confirmed by the source branch manager' };
-    const session = await mongoose.startSession();
-    try { await session.withTransaction(async () => {
+    const applyReturn = async session => {
         for (const line of refund.items) {
-            const item = await Inventory.findOne({ _id: line.inventoryItem, company: refund.company, isActive: true }).session(session);
+            const query = Inventory.findOne({ _id: line.inventoryItem, company: refund.company, isActive: true });
+            const item = await (session ? query.session(session) : query);
             if (!item) throw { status: 409, message: `Inventory item ${line.itemName} no longer exists` };
+            if (item.movements.some(m => m.reference === refund.receiptId && m.reason === `Refund ${refund.receiptId}`)) continue;
             item.recordMovement({ type: 'return', quantity: line.quantity, reason: `Refund ${refund.receiptId}`, reference: refund.receiptId, performedBy: req.user._id, performedByName: `${req.user.firstName} ${req.user.lastName}` });
-            await item.save({ session });
+            await item.save(session ? { session } : undefined);
         }
-        refund.refundWorkflow.state = 'return_confirmed'; refund.refundWorkflow.sourceConfirmedBy = req.user._id; refund.refundWorkflow.sourceConfirmedAt = new Date(); refund.stockDeducted = true; await refund.save({ session });
-        const original = await Receipt.findOne({ _id: refund.originalReceipt, company: refund.company }).session(session);
-        if (original) { original.status = 'refunded'; original.refund = { refundedAt: new Date(), refundedBy: req.user._id, reason: refund.refundWorkflow.reason, refundAmount: refund.totalAmount, itemsRefunded: refund.items.map(item => ({ item: item.inventoryItem, quantity: item.quantity, refundAmount: item.totalPrice })) }; await original.save({ session }); }
-    }); } finally { await session.endSession(); }
+        refund.refundWorkflow.state = 'return_confirmed'; refund.refundWorkflow.sourceConfirmedBy = req.user._id; refund.refundWorkflow.sourceConfirmedAt = new Date(); refund.stockDeducted = true; await refund.save(session ? { session } : undefined);
+        const originalQuery = Receipt.findOne({ _id: refund.originalReceipt, company: refund.company });
+        const original = await (session ? originalQuery.session(session) : originalQuery);
+        if (original) { original.status = 'refunded'; original.refund = { refundedAt: new Date(), refundedBy: req.user._id, reason: refund.refundWorkflow.reason, refundAmount: refund.totalAmount, itemsRefunded: refund.items.map(item => ({ item: item.inventoryItem, quantity: item.quantity, refundAmount: item.totalPrice })) }; await original.save(session ? { session } : undefined); }
+    };
+    const session = await mongoose.startSession();
+    try { await session.withTransaction(async () => { await applyReturn(session); }); }
+    catch (err) { if (/transaction numbers are only allowed|replica set|mongos/i.test(String(err.message || err))) await applyReturn(null); else throw err; }
+    finally { await session.endSession(); }
     await auditHelper.log(req, { action: 'REFUND_RETURN_CONFIRMED', entityType: 'Receipt', entityId: refund._id, entityName: refund.receiptId, severity: 'warning' });
     return refund.toPublicJSON(getViewerRole(req.user));
 }

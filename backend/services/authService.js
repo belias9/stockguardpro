@@ -192,6 +192,14 @@ async function userLogin(req, { email, password, companyId }) {
     };
 }
 
+async function reauthenticate(req, password) {
+    const user = await User.findById(req.user._id).select('+password');
+    if (!user || !(await user.comparePassword(String(password || '')))) throw { status: 401, message: 'Incorrect password' };
+    const token = jwt.sign({ id: user._id, companyId: user.company, purpose: 'sensitive_reauth' }, process.env.JWT_SECRET, { expiresIn: '10m' });
+    await auditHelper.log(req, { action: 'SENSITIVE_REAUTH_SUCCESS', entityType: 'User', entityId: user._id, entityName: `${user.firstName} ${user.lastName}` });
+    return { reauthToken: token, expiresIn: 600 };
+}
+
 async function refreshToken(req, token) {
     if (!token) throw { status: 401, message: 'No refresh token' };
     let decoded;
@@ -546,6 +554,7 @@ async function verifyEmail(req, token) {
 module.exports = {
     companyLogin,
     userLogin,
+    reauthenticate,
     refreshToken,
     registerCompany,
     verifyCaptcha,

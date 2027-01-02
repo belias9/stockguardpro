@@ -45,8 +45,8 @@ class WarehousesPage {
             { key: 'isActive', label: 'Status', format: v => v ? '<span class="status-badge completed">Active</span>' : '<span class="status-badge rejected">Inactive</span>' }
         ];
         const actions = auth.user?.role === 'employer'
-            ? [{ icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }]
-            : [{ icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
+            ? [{ icon: 'fa-boxes', title: 'View Inventory', class: 'text-success', handler: 'pageWarehouses.inventory' }, { icon: 'fa-edit', title: 'Edit', class: 'text-primary', handler: 'pageWarehouses.showEdit' }, { icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }]
+            : [{ icon: 'fa-boxes', title: 'View Inventory', class: 'text-success', handler: 'pageWarehouses.inventory' }, { icon: 'fa-user-plus', title: 'Assign person in charge', class: 'text-info', handler: 'pageWarehouses.assignEmployee' }];
         c.innerHTML = inventoryModeGuard.wrap(ui.generateTable(headers, this.warehouses, { actions }), this.inventoryLocked);
         c.querySelectorAll('tbody tr').forEach((row, index) => {
             const warehouse = this.warehouses[index];
@@ -70,6 +70,8 @@ class WarehousesPage {
             await pageBranchDetail.render(document.getElementById('page-content'));
         } catch (error) { ui.showToast('error', 'Could not open warehouse', error.message); }
     }
+
+    inventory(index) { const warehouse = this.warehouses[index]; if (warehouse) router.navigate('inventory', { warehouseId: warehouse._id }); }
 
     showCreate() {
         if (!this.branches.length) {
