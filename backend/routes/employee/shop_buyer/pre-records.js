@@ -9,7 +9,10 @@ const Customization = require('../../../models/Customization');
 router.use(protect);
 router.get('/options', authorizeFunction('shop_buyer', 'manager'), async (req, res, next) => {
     try {
-        const warehouses = await Warehouse.find({ company: req.user.company, isActive: true, $or: [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }] }).populate('branch', 'name code').select('_id name code branch isCentral servedBranches').sort({ name: 1 });
+        const query = { company: req.user.company, isActive: true };
+        if (req.user.role !== 'employer') query.$or = [{ branch: req.user.branch }, { isCentral: true, servedBranches: req.user.branch }];
+        else if (req.branch) query.$or = [{ branch: req.branch }, { isCentral: true, servedBranches: req.branch }];
+        const warehouses = await Warehouse.find(query).populate('branch', 'name code').select('_id name code branch isCentral servedBranches').sort({ name: 1 });
         const customization = await Customization.getForCompany(req.user.company);
         res.json({ success: true, warehouses, categories: customization.categories.filter(c => c.isActive !== false), units: customization.units.filter(u => u.isActive !== false) });
     } catch (err) { next(err); }
