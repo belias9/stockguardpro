@@ -61,7 +61,7 @@
             const records = result.preRecords || [];
             const box = document.getElementById('cash-purchase-receipts');
             if (!records.length) { box.innerHTML = ui.emptyState('No purchase receipts', 'fa-file-invoice'); return; }
-            box.innerHTML = `<div class="table-container"><table><thead><tr><th>Record</th><th>Type</th><th>Entered by</th><th>Warehouse</th><th>Status</th><th>Receipt</th></tr></thead><tbody>${records.map(record => `<tr><td>${utils.escapeHtml(record.preRecordId || '')}</td><td>${record.entryType === 'direct_stock' ? 'Direct stock entry' : 'Purchase record'}</td><td>${utils.escapeHtml(record.buyerName || '')}</td><td>${utils.escapeHtml(record.warehouse?.name || '')}</td><td>${ui.statusBadge(record.status)}</td><td>${record.receiptImageUrl ? `<a href="${utils.escapeHtml(record.receiptImageUrl)}" target="_blank" rel="noopener"><img src="${utils.escapeHtml(record.receiptImageUrl)}" alt="Supplier receipt" style="max-width:90px;max-height:70px;object-fit:contain;border-radius:4px"></a>` : 'Missing'}</td></tr>`).join('')}</tbody></table></div>`;
+            box.innerHTML = `<div class="table-container"><table><thead><tr><th>Record</th><th>Type</th><th>Entered by</th><th>Warehouse</th><th>Amount</th><th>Status</th><th>Paid by cashier</th><th>Receipt</th></tr></thead><tbody>${records.map(record => `<tr><td>${utils.escapeHtml(record.preRecordId || '')}</td><td>${record.entryType === 'direct_stock' ? 'Direct stock entry' : 'Purchase record'}</td><td>${utils.escapeHtml(record.buyerName || '')}</td><td>${utils.escapeHtml(record.warehouse?.name || '')}</td><td>${ui.formatCurrency(record.totalCost || 0)}</td><td>${ui.statusBadge(record.status)}</td><td>${record.paymentConfirmation?.confirmedBy ? `<span class="text-success">${utils.escapeHtml(record.paymentConfirmation.confirmedByName || 'Confirmed')}<br><small>${ui.formatDate(record.paymentConfirmation.confirmedAt)}</small></span>` : record.status === 'confirmed' ? `<button class="btn btn-sm btn-primary" onclick="pageCashier.confirmPurchasePayment('${record._id}')"><i class="fas fa-check"></i> I paid this purchase</button>` : '<span class="text-muted">Waiting for stock confirmation</span>'}</td><td>${record.receiptImageUrl ? `<a href="${utils.escapeHtml(record.receiptImageUrl)}" target="_blank" rel="noopener"><img src="${utils.escapeHtml(record.receiptImageUrl)}" alt="Supplier receipt" style="max-width:90px;max-height:70px;object-fit:contain;border-radius:4px"></a>` : 'Missing'}</td></tr>`).join('')}</tbody></table></div>`;
         } catch (err) { const box = document.getElementById('cash-purchase-receipts'); if (box) box.innerHTML = ui.errorState(err.message); }
     }
     confirm(i) {
@@ -80,6 +80,11 @@
     async doDispute(id) {
         try { await cashierApi.dispute(id, { reason: document.getElementById('dr').value }); ui.closeModal(); ui.showToast('success', 'Disputed', 'Done'); this.loadPending(); }
         catch (err) { ui.showToast('error', 'Error', err.message); }
+    }
+    async confirmPurchasePayment(id) {
+        if (!confirm('Confirm that you personally paid this purchase from the branch funds?')) return;
+        try { await cashierApi.confirmPurchasePayment(id, { notes: 'Cashier confirmed purchase payment' }); ui.showToast('success', 'Payment recorded', 'Your name is now linked to this purchase expense in Accounting.'); await this.loadSession(); await this.loadPurchaseReceipts(); }
+        catch (err) { ui.showToast('error', 'Could not record payment', err.message); }
     }
     async closeSession() {
         if (!confirm('Close today\'s cashier session?')) return;

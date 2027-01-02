@@ -72,6 +72,12 @@ const preRecordSchema = new mongoose.Schema({
         rejectedAt: { type: Date, default: null },
         rejectionReason: { type: String, default: null }
     },
+    paymentConfirmation: {
+        confirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        confirmedByName: { type: String, default: null },
+        confirmedAt: { type: Date, default: null },
+        notes: { type: String, default: '' }
+    },
 
     // ============ Purchase date ============
     purchaseDate: { type: Date, default: Date.now },
@@ -175,12 +181,13 @@ preRecordSchema.methods.toPublicJSON = function (viewerRole = 'shop_buyer') {
         deliveryQuality: this.deliveryQuality,
         deliveryQualityNotes: this.deliveryQualityNotes,
         confirmation: this.confirmation,
+        paymentConfirmation: this.paymentConfirmation,
         purchaseDate: this.purchaseDate,
         createdAt: this.createdAt
     };
 
     // Cost visible to employer, manager, stock
-    if (['employer', 'manager', 'stock_main'].includes(viewerRole)) {
+    if (['employer', 'manager', 'stock_main', 'cashier'].includes(viewerRole)) {
         base.items = this.items;
         base.totalCost = this.totalCost;
     }

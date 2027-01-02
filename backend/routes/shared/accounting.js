@@ -327,7 +327,7 @@ router.get('/', async (req, res, next) => {
             if (req.query.startDate) query.date.$gte = new Date(req.query.startDate);
             if (req.query.endDate) query.date.$lte = new Date(`${req.query.endDate}T23:59:59.999Z`);
         }
-        const entries = await AccountingEntry.find(query).populate('branch', 'name').populate('createdBy', 'firstName lastName').populate('approvedBy', 'firstName lastName').sort({ date: -1, createdAt: -1 }).limit(500);
+        const entries = await AccountingEntry.find(query).populate('branch', 'name').populate('createdBy', 'firstName lastName').populate('approvedBy', 'firstName lastName').populate('paymentConfirmedBy', 'firstName lastName').sort({ date: -1, createdAt: -1 }).limit(500);
         const summaryQuery = { ...query, status: 'approved' };
         const [totals = {}] = await AccountingEntry.aggregate([
             { $match: summaryQuery },

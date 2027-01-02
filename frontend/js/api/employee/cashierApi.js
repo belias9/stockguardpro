@@ -3,6 +3,7 @@
     getPending: () => api.get('/cashier/pending'),
     confirm: (id, data) => api.post(`/cashier/confirm/${id}`, data),
     dispute: (id, data) => api.post(`/cashier/dispute/${id}`, data),
+    confirmPurchasePayment: (id, data) => api.post(`/cashier/purchase/${id}/confirm-payment`, data),
     getReport: (date) => api.get(`/cashier/report?date=${date || ''}`),
     close: (data) => api.post('/cashier/close', data),
     listSessions: (params) => api.get(`/cashier/sessions?${qs(params)}`)

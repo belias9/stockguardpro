@@ -14,6 +14,8 @@ const accountingEntrySchema = new mongoose.Schema({
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     approvedAt: { type: Date, default: null },
+    paymentConfirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    paymentConfirmedAt: { type: Date, default: null },
     rejectionReason: { type: String, default: '' }
 }, { timestamps: true });
 

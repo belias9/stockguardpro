@@ -10,6 +10,7 @@ const Branch = require('../models/Branch');
 const mongoose = require('mongoose');
 const auditHelper = require('../utils/auditHelper');
 const AccountingEntry = require('../models/AccountingEntry');
+const PreRecord = require('../models/PreRecord');
 const { clearConfirmedCredit } = require('./receiptService');
 
 // ============================================================
@@ -182,6 +183,28 @@ async function getDailyReport(req, date) {
 
     // Cashier sees own session without profit
     return session.toPublicJSON('cashier');
+}
+
+async function confirmPurchasePayment(req, preRecordId, notes = '') {
+    const query = { _id: preRecordId, company: req.user.company };
+    if (req.user.role !== 'employer') query.branch = req.user.branch;
+    const purchase = await PreRecord.findOne(query);
+    if (!purchase) throw { status: 404, message: 'Purchase receipt not found' };
+    if (purchase.status !== 'confirmed') throw { status: 409, message: 'The purchase must be confirmed by Stock before payment can be recorded' };
+    if (purchase.paymentConfirmation?.confirmedBy) throw { status: 409, message: `Payment was already confirmed by ${purchase.paymentConfirmation.confirmedByName || 'another cashier'}` };
+    const expense = await AccountingEntry.findOne({ company: purchase.company, reference: purchase.preRecordId, type: 'expense' });
+    if (expense) {
+        expense.paymentConfirmedBy = req.user._id;
+        expense.paymentConfirmedAt = new Date();
+        await expense.save();
+    } else if (Number(purchase.totalCost) > 0) {
+        const created = await AccountingEntry.create({ company: purchase.company, branch: purchase.branch, type: 'expense', category: 'inventory_purchase', description: `Purchase ${purchase.preRecordId}`, amount: Number(purchase.totalCost), date: purchase.purchaseDate || new Date(), reference: purchase.preRecordId, counterparty: purchase.supplier?.name || '', createdBy: req.user._id, paymentConfirmedBy: req.user._id, paymentConfirmedAt: new Date(), status: 'approved', approvedBy: req.user._id, approvedAt: new Date() });
+        await require('./ledgerService').postAccountingEntry(created, req.user._id);
+    }
+    purchase.paymentConfirmation = { confirmedBy: req.user._id, confirmedByName: `${req.user.firstName} ${req.user.lastName}`, confirmedAt: new Date(), notes: String(notes || '').trim().slice(0, 500) };
+    await purchase.save();
+    await auditHelper.log(req, { action: 'PURCHASE_PAYMENT_CONFIRMED', entityType: 'PreRecord', entityId: purchase._id, entityName: purchase.preRecordId, changes: { after: { paidBy: req.user._id, amount: purchase.totalCost } } });
+    return purchase.toPublicJSON(req.user.role === 'employer' ? 'employer' : 'cashier');
 }
 
 // ============================================================
@@ -361,6 +384,7 @@ module.exports = {
     confirmPayment,
     disputePayment,
     getDailyReport,
+    confirmPurchasePayment,
     closeSession,
     reopenSession,
     listSessions,

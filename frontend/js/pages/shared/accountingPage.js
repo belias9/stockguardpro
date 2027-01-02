@@ -159,6 +159,7 @@ class AccountingPage {
                 {key:'counterparty',label:'Customer / Counterparty'}, {key:'description',label:'Description'}, {key:'amount',label:'Amount',format:v=>ui.formatCurrency(v)},
                 ...(!cashier ? [{key:'branch',label:'Branch',format:v=>v?.name || '-'}] : []),
                 {key:'createdBy',label:'Recorded by',format:v=>v ? `${v.firstName || ''} ${v.lastName || ''}`.trim() : '-'},
+                {key:'paymentConfirmedBy',label:'Paid by',format:v=>v ? `${v.firstName || ''} ${v.lastName || ''}`.trim() : '-'},
                 {key:'status',label:'Status',format:v=>ui.statusBadge(v)}
             ];
             const actions = this.canApprove() ? [

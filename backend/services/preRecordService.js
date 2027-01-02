@@ -67,7 +67,7 @@ async function listPreRecords(req) {
 
     const total = await PreRecord.countDocuments(query);
 
-    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : (req.user.activeRoles?.includes('stock') ? (req.user.isMainStock ? 'stock_main' : 'stock_assist') : 'shop_buyer'));
+    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : (req.user.activeRoles?.includes('stock') ? (req.user.isMainStock ? 'stock_main' : 'stock_assist') : (req.user.activeRoles?.includes('cashier') ? 'cashier' : 'shop_buyer')));
 
     return {
         preRecords: preRecords.map(p => p.toPublicJSON(viewerRole)),
@@ -94,7 +94,7 @@ async function getPreRecord(req, id) {
         }
     }
 
-    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : (req.user.activeRoles?.includes('stock') ? (req.user.isMainStock ? 'stock_main' : 'stock_assist') : 'shop_buyer'));
+    const viewerRole = req.user.role === 'employer' ? 'employer' : (req.user.activeRoles?.includes('manager') ? 'manager' : (req.user.activeRoles?.includes('stock') ? (req.user.isMainStock ? 'stock_main' : 'stock_assist') : (req.user.activeRoles?.includes('cashier') ? 'cashier' : 'shop_buyer')));
     return pr.toPublicJSON(viewerRole);
 }
 

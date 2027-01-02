@@ -43,6 +43,11 @@ router.post('/dispute/:receiptId', [
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.post('/purchase/:id/confirm-payment', async (req, res, next) => {
+    try { res.json({ success: true, purchase: await cashierService.confirmPurchasePayment(req, req.params.id, req.body.notes) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 // GET /api/cashier/report?date=YYYY-MM-DD — daily report
 router.get('/report', async (req, res, next) => {
     try { res.json({ success: true, report: await cashierService.getDailyReport(req, req.query.date) }); }
