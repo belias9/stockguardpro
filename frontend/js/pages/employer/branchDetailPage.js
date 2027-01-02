@@ -92,7 +92,7 @@ class BranchDetailPage {
         } catch (err) { ui.showToast('error', 'Assignment failed', err.message); }
     }
 
-    async openWarehouse(id) { const result = await warehousesApi.list({ branchId: this.currentBranch._id }); this.currentWarehouse = (result.warehouses || []).find(item => String(item._id) === String(id)); if (this.currentWarehouse) await this.render(document.getElementById('page-content')); }
+    async openWarehouse(id) { const result = await warehousesApi.list({ branchId: this.currentBranch._id }); const warehouse = (result.warehouses || []).find(item => String(item._id) === String(id)); if (warehouse) router.navigate('inventory', { warehouseId: warehouse._id }); }
     backToBranches() { this.currentBranch = null; this.currentWarehouse = null; this.render(document.getElementById('page-content')); }
     backToBranch() { this.currentWarehouse = null; this.render(document.getElementById('page-content')); }
 
