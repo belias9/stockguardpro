@@ -6,6 +6,8 @@
         const { role } = auth.user;
         const activeRoles = auth.user.activeRoles || [];
         const fn = activeRoles;
+        const localLan = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(window.location.hostname);
+        if (localLan && role !== 'employer' && ['attendance', 'salary', 'leave'].includes(page)) return false;
 
         if (auth.user.mustAcknowledgePolicies && page !== 'policies') return false;
 

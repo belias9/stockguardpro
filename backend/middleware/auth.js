@@ -31,6 +31,11 @@ const requireReportAccountingAccess = (section) => async (req, res, next) => {
     } catch (_) { return res.status(428).json({ success: false, error: 'Section password has expired', code: 'REPORT_ACCOUNTING_PASSWORD_REQUIRED' }); }
 };
 
+const denySensitiveLocalEmployeeAccess = (req, res, next) => {
+    if (process.env.APP_MODE === 'local' && req.user?.role !== 'employer') return res.status(403).json({ success: false, error: 'This sensitive page is hidden for employee accounts on the company LAN', code: 'LOCAL_PRIVACY_RESTRICTED' });
+    next();
+};
+
 // ============================================================
 // protect — verify JWT, attach req.user
 // ============================================================
@@ -310,4 +315,4 @@ const authorizeBranch = async (req, res, next) => {
     }
 };
 
-module.exports = { protect, requireRecentReauth, requireReportAccountingAccess, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };
+module.exports = { protect, requireRecentReauth, requireReportAccountingAccess, denySensitiveLocalEmployeeAccess, authorize, authorizeFunction, authorizeTask, authorizeMainStock, authorizeBranch };

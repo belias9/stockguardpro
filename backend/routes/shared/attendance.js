@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { body, validationResult } = require('express-validator');
-const { protect, authorize, authorizeFunction } = require('../../middleware/auth');
+const { protect, authorize, authorizeFunction, denySensitiveLocalEmployeeAccess } = require('../../middleware/auth');
 const attendanceService = require('../../services/attendanceService');
 const Device = require('../../models/Device');
 const User = require('../../models/User');
@@ -175,7 +175,7 @@ router.post('/kiosk/passkeys/verify', [body('deviceId').notEmpty(), body('employ
     } catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/passkeys/status', protect, async (req, res, next) => {
+router.get('/passkeys/status', protect, denySensitiveLocalEmployeeAccess, async (req, res, next) => {
     try { const User = require('../../models/User'); const user = await User.findById(req.user._id).select('passkeys'); res.json({ success: true, enrolled: !!user?.passkeys?.length, count: user?.passkeys?.length || 0 }); }
     catch (err) { next(err); }
 });
@@ -407,12 +407,12 @@ router.post('/device-event', async (req, res, next) => {
 });
 
 // Protected — everything else
-router.get('/today', protect, authorizeFunction('manager'), async (req, res, next) => {
+router.get('/today', protect, denySensitiveLocalEmployeeAccess, authorizeFunction('manager'), async (req, res, next) => {
     try { res.json({ success: true, ...(await attendanceService.getToday(req)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
-router.get('/employee/:employeeId', protect, async (req, res, next) => {
+router.get('/employee/:employeeId', protect, denySensitiveLocalEmployeeAccess, async (req, res, next) => {
     try { res.json({ success: true, ...(await attendanceService.getEmployeeAttendance(req, req.params.employeeId, req.query)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });

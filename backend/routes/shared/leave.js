@@ -1,9 +1,9 @@
 const express = require('express');
-const { protect } = require('../../middleware/auth');
+const { protect, denySensitiveLocalEmployeeAccess } = require('../../middleware/auth');
 const leaveService = require('../../services/leaveService');
 
 const router = express.Router();
-router.use(protect);
+router.use(protect, denySensitiveLocalEmployeeAccess);
 
 router.get('/', async (req,res,next)=>{
     try { res.json({success:true,...await leaveService.listRequests(req,req.query)}); }
