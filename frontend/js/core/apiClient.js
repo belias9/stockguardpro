@@ -76,6 +76,12 @@ class ApiClient {
             const res = await fetch(url, config);
             const data = await res.json().catch(() => ({}));
 
+            if (res.status === 428 && data.code === 'REAUTH_REQUIRED' && !options.skipReauth) {
+                auth.sensitiveReauthToken = null;
+                const granted = await auth.ensureSensitiveAccess('this protected section');
+                if (granted) return this.request(endpoint, { ...options, skipReauth: true });
+            }
+
             if (res.status === 401) {
                 const refreshed = await auth.refreshAccessToken();
                 if (refreshed) return this.request(endpoint, options);
