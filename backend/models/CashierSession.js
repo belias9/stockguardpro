@@ -44,6 +44,12 @@ const cashierSessionSchema = new mongoose.Schema({
         confirmedAt: { type: Date, default: new Date() },
         disputed: { type: Boolean, default: false }
     }],
+    cashOutflows: [{
+        accountingEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'AccountingEntry', required: true },
+        amount: { type: Number, required: true, min: 0.01 },
+        description: { type: String, default: '' },
+        confirmedAt: { type: Date, default: Date.now }
+    }],
 
     // ============ Totals ============
     totals: {
@@ -55,7 +61,8 @@ const cashierSessionSchema = new mongoose.Schema({
         disputedCount: { type: Number, default: 0 },
         pendingCount: { type: Number, default: 0 },
         averageTicket: { type: Number, default: 0 },
-        paymentMethods: { type: Map, of: Number, default: {} }
+        paymentMethods: { type: Map, of: Number, default: {} },
+        totalExpenses: { type: Number, default: 0, min: 0 }
     },
 
     // ============ Opening / closing ============
@@ -131,6 +138,7 @@ cashierSessionSchema.methods.recalculateTotals = function () {
         paymentMethods[key] = (paymentMethods[key] || 0) + Number(transaction.amount || 0);
     });
     this.totals.paymentMethods = paymentMethods;
+    this.totals.totalExpenses = (this.cashOutflows || []).reduce((sum, row) => sum + Number(row.amount || 0), 0);
 };
 
 cashierSessionSchema.methods.close = function (notes = '') {
@@ -139,7 +147,7 @@ cashierSessionSchema.methods.close = function (notes = '') {
     this.closedAt = new Date();
     this.notes = notes;
     this.handoverStatus = 'pending';
-    this.handover.expectedAmount = this.totals.totalReceived || 0;
+    this.handover.expectedAmount = Math.max(0, (this.totals.totalReceived || 0) - (this.totals.totalExpenses || 0));
 };
 
 cashierSessionSchema.methods.confirmHandover = function (user, receivedAmount, notes = '') {
@@ -173,7 +181,7 @@ cashierSessionSchema.methods.toPublicJSON = function (viewerRole = 'cashier') {
             disputedCount: this.totals.disputedCount,
             pendingCount: this.totals.pendingCount,
             averageTicket: this.totals.averageTicket
-            ,paymentMethods: this.totals.paymentMethods instanceof Map ? Object.fromEntries(this.totals.paymentMethods) : { ...(this.totals.paymentMethods || {}) }
+            ,paymentMethods: this.totals.paymentMethods instanceof Map ? Object.fromEntries(this.totals.paymentMethods) : { ...(this.totals.paymentMethods || {}) }, totalExpenses: this.totals.totalExpenses || 0
         },
         transactions: this.transactions.map(t => ({
             receiptId: t.receiptId,
@@ -182,6 +190,7 @@ cashierSessionSchema.methods.toPublicJSON = function (viewerRole = 'cashier') {
             confirmedAt: t.confirmedAt,
             disputed: t.disputed
         })),
+        expenses: (this.cashOutflows || []).map(row => ({ accountingEntry: row.accountingEntry, amount: row.amount, description: row.description, confirmedAt: row.confirmedAt })),
         createdAt: this.createdAt
     };
 

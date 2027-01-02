@@ -310,7 +310,9 @@ class StockGuardProApp {
         const roleLabel = auth.user.role === 'employer' ? 'Employer' : (auth.user.activeRoles?.map(role => role === 'main_stock' ? 'Main Stock' : role.charAt(0).toUpperCase() + role.slice(1)).join(', ') || 'Employee');
         const responsibilities = [
             ...(auth.user.managedBranches || []).map(branch => `Manager of ${branch.name || branch.code}`),
-            ...(auth.user.managedWarehouses || []).map(warehouse => `In charge of ${warehouse.code || warehouse.name}`)
+            ...(auth.user.managedWarehouses || []).map(warehouse => `In charge of ${warehouse.code || warehouse.name}`),
+            ...(auth.user.branchDetails?.name ? [`Branch: ${auth.user.branchDetails.name}`] : []),
+            ...(auth.user.assignedWarehouses || []).map(warehouse => `Warehouse: ${warehouse.code || warehouse.name}`)
         ];
         document.getElementById('sidebar-user-role').textContent = [roleLabel, ...responsibilities].join(' · ');
         document.getElementById('company-name-display').textContent = auth.company.name;

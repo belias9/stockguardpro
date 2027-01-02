@@ -162,9 +162,10 @@ async function userLogin(req, { email, password, companyId }) {
 
     const Branch = require('../models/Branch');
     const Warehouse = require('../models/Warehouse');
-    const [managedBranches, managedWarehouses] = await Promise.all([
+    const [managedBranches, managedWarehouses, assignedWarehouses] = await Promise.all([
         Branch.find({ company: user.company, isActive: true, $or: [{ manager: user._id }, { _id: { $in: user.managedBranches || [] } }] }).select('name code').lean(),
-        Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
+        Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+        Warehouse.find({ company: user.company, _id: { $in: user.assignedWarehouses || [] }, isActive: true }).select('name code branch').lean()
     ]);
 
     return {
@@ -182,7 +183,7 @@ async function userLogin(req, { email, password, companyId }) {
             branch: user.branch,
             managedBranches,
             managedWarehouses,
-            assignedWarehouses: user.assignedWarehouses || [],
+            assignedWarehouses,
             company: user.company,
             baseSalary: user.baseSalary
             ,employerPermissions: user.employerPermissions || [],

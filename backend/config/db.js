@@ -35,6 +35,22 @@ async function connectDB() {
             nodeVersion: process.versions.node
         });
 
+        // Older installations had a global employeeId_1 unique index. Remove
+        // only that obsolete shape; the User model now enforces uniqueness per
+        // company with { company, employeeId }.
+        try {
+            const indexes = await conn.connection.collection('users').indexes();
+            for (const index of indexes) {
+                const keys = Object.keys(index.key || {});
+                if (keys.length === 1 && keys[0] === 'employeeId' && index.unique) {
+                    await conn.connection.collection('users').dropIndex(index.name);
+                    logger.info(`[DB] Removed obsolete global employee ID index: ${index.name}`);
+                }
+            }
+        } catch (indexError) {
+            logger.warn(`[DB] Employee ID index migration skipped: ${indexError.message}`);
+        }
+
         // Connection events
         mongoose.connection.on('error', (err) => {
             logger.error('[DB] Connection error:', err.message);

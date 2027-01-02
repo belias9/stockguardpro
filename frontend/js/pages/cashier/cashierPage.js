@@ -8,8 +8,9 @@
                 <div class="card-body"><div id="cash-table">${ui.loader()}</div></div>
             </div>`;
         container.insertAdjacentHTML('beforeend', `<div class="card mt-4"><div class="card-header"><h3><i class="fas fa-file-invoice"></i> Purchase Receipts</h3></div><div class="card-body"><p class="text-secondary">Read-only purchase records and supplier receipts for verification.</p><div id="cash-purchase-receipts">${ui.loader()}</div></div></div>`);
+        container.insertAdjacentHTML('beforeend', `<div class="card mt-4"><div class="card-header"><h3><i class="fas fa-wallet"></i> Approved branch expenses awaiting payment confirmation</h3></div><div class="card-body"><p class="text-secondary">Confirm only expenses you personally paid from the branch cash. Confirming one deducts it from today’s cash handover.</p><div id="cash-expenses">${ui.loader()}</div></div></div>`);
         await this.loadSession();
-        await Promise.all([this.loadPending(), this.loadPurchaseReceipts()]);
+        await Promise.all([this.loadPending(), this.loadPurchaseReceipts(), this.loadExpenses()]);
     }
     async loadSession() {
         try {
@@ -63,6 +64,18 @@
             if (!records.length) { box.innerHTML = ui.emptyState('No purchase receipts', 'fa-file-invoice'); return; }
             box.innerHTML = `<div class="table-container"><table><thead><tr><th>Record</th><th>Type</th><th>Entered by</th><th>Warehouse</th><th>Amount</th><th>Status</th><th>Paid by cashier</th><th>Receipt</th></tr></thead><tbody>${records.map(record => `<tr><td>${utils.escapeHtml(record.preRecordId || '')}</td><td>${record.entryType === 'direct_stock' ? 'Direct stock entry' : 'Purchase record'}</td><td>${utils.escapeHtml(record.buyerName || '')}</td><td>${utils.escapeHtml(record.warehouse?.name || '')}</td><td>${ui.formatCurrency(record.totalCost || 0)}</td><td>${ui.statusBadge(record.status)}</td><td>${record.paymentConfirmation?.confirmedBy ? `<span class="text-success">${utils.escapeHtml(record.paymentConfirmation.confirmedByName || 'Confirmed')}<br><small>${ui.formatDate(record.paymentConfirmation.confirmedAt)}</small></span>` : record.status === 'confirmed' ? `<button class="btn btn-sm btn-primary" onclick="pageCashier.confirmPurchasePayment('${record._id}')"><i class="fas fa-check"></i> I paid this purchase</button>` : '<span class="text-muted">Waiting for stock confirmation</span>'}</td><td>${record.receiptImageUrl ? `<a href="${utils.escapeHtml(record.receiptImageUrl)}" target="_blank" rel="noopener"><img src="${utils.escapeHtml(record.receiptImageUrl)}" alt="Supplier receipt" style="max-width:90px;max-height:70px;object-fit:contain;border-radius:4px"></a>` : 'Missing'}</td></tr>`).join('')}</tbody></table></div>`;
         } catch (err) { const box = document.getElementById('cash-purchase-receipts'); if (box) box.innerHTML = ui.errorState(err.message); }
+    }
+    async loadExpenses() {
+        const box = document.getElementById('cash-expenses'); if (!box) return;
+        try { const result = await cashierApi.getPendingExpenses(); const rows = result.expenses || [];
+            if (!rows.length) { box.innerHTML = ui.emptyState('No approved expenses awaiting your confirmation', 'fa-check-circle'); return; }
+            box.innerHTML = `<div class="table-container"><table><thead><tr><th>Date</th><th>Category</th><th>Description</th><th>Amount</th><th>Approved by</th><th></th></tr></thead><tbody>${rows.map(row => `<tr><td>${ui.formatDate(row.date)}</td><td>${utils.escapeHtml(row.category || '')}</td><td>${utils.escapeHtml(row.description || '')}</td><td>${ui.formatCurrency(row.amount || 0)}</td><td>${utils.escapeHtml(row.approvedBy ? `${row.approvedBy.firstName || ''} ${row.approvedBy.lastName || ''}` : '')}</td><td><button class="btn btn-sm btn-primary" onclick="pageCashier.confirmExpense('${row._id}')">I paid this expense</button></td></tr>`).join('')}</tbody></table></div>`;
+        } catch (err) { box.innerHTML = ui.errorState(err.message); }
+    }
+    async confirmExpense(id) {
+        if (!confirm('Confirm that you personally paid this expense from branch cash?')) return;
+        try { await cashierApi.confirmExpensePayment(id, { notes: 'Cashier confirmed expense payment' }); ui.showToast('success', 'Expense confirmed', 'The amount was deducted from today’s cashier handover.'); await this.loadSession(); await this.loadExpenses(); }
+        catch (err) { ui.showToast('error', 'Could not confirm expense', err.message); }
     }
     confirm(i) {
         const r = this.pending[i];

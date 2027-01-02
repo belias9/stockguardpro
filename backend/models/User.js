@@ -412,12 +412,10 @@ userSchema.pre('save', async function (next) {
     }
 
     try {
-        const count = await this.constructor.countDocuments({
-            company: this.company,
-            role: 'employee'
-        });
-
-        this.employeeId = `EMP-${String(count + 1).padStart(4, '0')}`;
+        const used = await this.constructor.find({ company: this.company, employeeId: /^EMP-\d+$/ }).select('employeeId').lean();
+        let candidate = used.reduce((max, row) => Math.max(max, Number(String(row.employeeId || '').slice(4)) || 0), 0) + 1;
+        while (await this.constructor.exists({ company: this.company, employeeId: `EMP-${String(candidate).padStart(4, '0')}` })) candidate += 1;
+        this.employeeId = `EMP-${String(candidate).padStart(4, '0')}`;
         next();
     } catch (err) {
         next(err);

@@ -46,9 +46,30 @@ async function getCurrentSession(req) {
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const end = new Date(start); end.setDate(end.getDate() + 1);
     const [sales] = await Receipt.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, paymentStatus: 'confirmed', status: { $nin: ['cancelled', 'refunded'] }, createdAt: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$totalAmount' }, credit: { $sum: { $cond: [{ $eq: ['$paymentMethod', 'credit'] }, '$totalAmount', 0] } } } }]);
-    const [expenses] = await AccountingEntry.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved', date: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]);
+    const [expenses] = await AccountingEntry.aggregate([{ $match: { company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved', paymentConfirmedBy: req.user._id, paymentConfirmedAt: { $gte: start, $lt: end } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]);
     const paymentMethods = session.totals.paymentMethods instanceof Map ? Object.fromEntries(session.totals.paymentMethods) : { ...(session.totals.paymentMethods || {}) };
-    return { ...session.toPublicJSON('cashier'), summary: { totalSales: session.totals.totalReceived || 0, creditSales: paymentMethods.credit || 0, totalExpenses: expenses?.total || 0, totalConfirmedPayments: session.totals.totalReceived || 0, paymentMethods } };
+    return { ...session.toPublicJSON('cashier'), summary: { totalSales: session.totals.totalReceived || 0, creditSales: paymentMethods.credit || 0, totalExpenses: session.totals.totalExpenses || expenses?.total || 0, totalConfirmedPayments: session.totals.totalReceived || 0, paymentMethods } };
+}
+
+async function getPendingExpenses(req) {
+    return AccountingEntry.find({ company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved', paymentConfirmedBy: null })
+        .populate('createdBy', 'firstName lastName').populate('approvedBy', 'firstName lastName').sort({ date: 1, createdAt: 1 }).limit(200).lean();
+}
+
+async function confirmExpensePayment(req, id, notes = '') {
+    const isCashier = req.user.role !== 'employer' && req.user.activeRoles?.includes('cashier');
+    if (!isCashier) throw { status: 403, message: 'Only a cashier can confirm branch expense payment' };
+    const entry = await AccountingEntry.findOne({ _id: id, company: req.user.company, branch: req.user.branch, type: 'expense', status: 'approved' });
+    if (!entry) throw { status: 404, message: 'Approved expense not found' };
+    if (entry.paymentConfirmedBy) throw { status: 409, message: 'This expense is already confirmed by a cashier' };
+    const session = await getOrCreateSession(req);
+    if (session.status === 'closed') throw { status: 409, message: 'This cashier session is closed. The employer must reopen it.' };
+    entry.paymentConfirmedBy = req.user._id; entry.paymentConfirmedAt = new Date();
+    await entry.save();
+    session.cashOutflows.push({ accountingEntry: entry._id, amount: entry.amount, description: `${entry.category}: ${entry.description || notes}`.slice(0, 500) });
+    session.recalculateTotals(); await session.save();
+    await auditHelper.log(req, { action: 'ACCOUNTING_EXPENSE_PAYMENT_CONFIRMED', entityType: 'AccountingEntry', entityId: entry._id, entityName: `${entry.category}: ${entry.amount}` });
+    return { entry, session: session.toPublicJSON('cashier') };
 }
 
 // ============================================================
@@ -381,6 +402,8 @@ module.exports = {
     getOrCreateSession,
     getCurrentSession,
     getPendingReceipts,
+    getPendingExpenses,
+    confirmExpensePayment,
     confirmPayment,
     disputePayment,
     getDailyReport,

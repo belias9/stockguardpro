@@ -29,6 +29,16 @@ router.get('/pending', async (req, res, next) => {
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 
+router.get('/expenses/pending', async (req, res, next) => {
+    try { res.json({ success: true, expenses: await cashierService.getPendingExpenses(req) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
+router.post('/expenses/:id/confirm-payment', async (req, res, next) => {
+    try { res.json({ success: true, ...(await cashierService.confirmExpensePayment(req, req.params.id, req.body.notes)) }); }
+    catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
+});
+
 // POST /api/cashier/confirm/:receiptId — confirm payment
 router.post('/confirm/:receiptId', async (req, res, next) => {
     try { res.json({ success: true, ...(await cashierService.confirmPayment(req, req.params.receiptId, req.body.notes)) }); }

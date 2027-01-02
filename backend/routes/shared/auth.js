@@ -174,11 +174,13 @@ router.get('/profile', protect, async (req, res, next) => {
         const Branch = require('../../models/Branch');
         const Warehouse = require('../../models/Warehouse');
         const user = await User.findById(req.user._id);
-        const [managedBranches, managedWarehouses] = await Promise.all([
+        const [managedBranches, managedWarehouses, assignedWarehouses] = await Promise.all([
             Branch.find({ company: user.company, isActive: true, $or: [{ manager: user._id }, { _id: { $in: user.managedBranches || [] } }] }).select('name code').lean(),
-            Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean()
+            Warehouse.find({ company: user.company, manager: user._id, isActive: true }).select('name code').lean(),
+            Warehouse.find({ company: user.company, _id: { $in: user.assignedWarehouses || [] }, isActive: true }).select('name code branch').lean()
         ]);
-        res.json({ success: true, user: { ...user.toPublicJSON(), managedBranches, managedWarehouses } });
+        const branch = user.branch ? await Branch.findById(user.branch).select('name code').lean() : null;
+        res.json({ success: true, user: { ...user.toPublicJSON(), branch: user.branch, branchDetails: branch, managedBranches, managedWarehouses, assignedWarehouses } });
     } catch (err) { next(err); }
 });
 
@@ -195,6 +197,7 @@ router.put('/profile', protect, [
         if (duplicate) return res.status(409).json({ success: false, error: 'Email is already used by another employee' });
         const user = await User.findById(req.user._id);
         user.firstName = req.body.firstName.trim(); user.lastName = req.body.lastName.trim(); user.email = req.body.email; user.phone = req.body.phone.trim();
+        if (process.env.APP_MODE === 'local') user.syncOrigin = 'local';
         if (req.body.preferredLanguage !== undefined) {
             const settings = await PlatformSetting.findOne({ key: 'global' }).select('supportedLanguages').lean();
             const language = req.body.preferredLanguage.toLowerCase();

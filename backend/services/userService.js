@@ -245,6 +245,7 @@ async function updateUser(req, id, data) {
 
     // Active status
     if (data.isActive !== undefined) user.isActive = data.isActive;
+    if (process.env.APP_MODE === 'local') user.syncOrigin = 'local';
 
     await user.save();
 
