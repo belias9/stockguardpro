@@ -324,6 +324,10 @@ class StockGuardProApp {
         if (i18n) await i18n.init();
         await this.refreshCompanyBranding();
 
+        // Load inventory-mode state before building navigation so Main Stock
+        // cannot keep an already-rendered Inventory link during a live audit.
+        if (typeof inventoryModeGuard !== 'undefined') await inventoryModeGuard.refresh();
+
         // 5. Render sidebar menu
         ui.renderSidebar(resolveMenu(auth.user));
         ui.initSidebar();

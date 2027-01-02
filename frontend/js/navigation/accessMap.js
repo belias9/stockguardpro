@@ -5,6 +5,7 @@
 
         const { role } = auth.user;
         const activeRoles = auth.user.activeRoles || [];
+        if (page === 'inventory' && inventoryModeGuard?.active && role !== 'employer' && activeRoles.includes('main_stock')) return false;
         const fn = activeRoles;
         const localLan = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(window.location.hostname);
         if (localLan && role !== 'employer' && ['attendance', 'salary', 'leave'].includes(page)) return false;

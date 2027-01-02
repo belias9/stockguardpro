@@ -4,6 +4,7 @@ class StockLogPage {
     async render(container) {
         this.date = new Date().toISOString().slice(0, 10);
         this.isEmployer = auth.user?.role === 'employer';
+        this.inventoryLocked = !this.isEmployer && await inventoryModeGuard.isLocked();
         if (this.isEmployer) {
             try {
                 const [branchResult, warehouseResult] = await Promise.all([
@@ -63,7 +64,7 @@ class StockLogPage {
             const headers = [
                 { key: 'item', label: 'Item' }, { key: 'warehouse', label: 'Warehouse' },
                 { key: 'type', label: 'Movement' }, { key: 'quantity', label: 'Quantity' },
-                { key: 'balance', label: 'New balance' }, { key: 'reason', label: 'Reason / reference' },
+                { key: 'balance', label: 'New balance', format: value => this.inventoryLocked ? `<span style="filter:blur(5px);user-select:none" aria-label="Hidden during inventory mode">${utils.escapeHtml(String(value ?? ''))}</span>` : value }, { key: 'reason', label: 'Reason / reference' },
                 { key: 'collectedBy', label: 'Collected by' }, { key: 'performedBy', label: 'Recorded by' },
                 { key: 'timestamp', label: 'Time', format: value => ui.formatDate(value) }
             ];
