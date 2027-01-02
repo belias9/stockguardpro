@@ -39,6 +39,24 @@ async function queueWrite({ company, branch, action, entityType, entityId, paylo
     if (process.env.APP_MODE !== 'local') return null;
 
     try {
+        // A receipt can be saved several times during one workflow (assign,
+        // collect, serve). Coalesce still-pending updates for the same entity
+        // so the cloud receives the newest complete state once, rather than a
+        // growing set of duplicate retry records.
+        const existing = await SyncQueue.findOne({
+            company, branch, action, entityType, entityId,
+            status: { $in: ['pending', 'failed'] }
+        }).sort({ createdAt: 1 });
+        if (existing) {
+            existing.payload = payload;
+            existing.status = 'pending';
+            existing.lockedAt = null;
+            existing.nextAttemptAt = new Date();
+            existing.error = '';
+            await existing.save();
+            logger.info('[Sync] Coalesced queued update', { action, entityType, entityId });
+            return existing;
+        }
         const entry = await SyncQueue.create({
             company,
             branch,
