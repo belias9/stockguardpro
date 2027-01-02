@@ -215,8 +215,8 @@ async function listReceiptService(req) {
             },
             permissions: {
                 canAssign: tracked && creator && service.status !== 'served',
-                canMarkServed: tracked && (creator || assigned) && service.status !== 'served' && (!originItems.length || pickup.status === 'collected'),
-                canRecordPickup: tracked && canRecordPickup && pickup.status !== 'collected'
+                canMarkServed: tracked && assigned && service.status !== 'served',
+                canRecordPickup: false
             }
         };
     }) };
@@ -253,15 +253,19 @@ async function assignReceiptServer(req, receiptId, employeeId) {
     return { receiptId: receipt.receiptId, serviceWorkflow: receipt.serviceWorkflow };
 }
 
-async function markReceiptServed(req, receiptId) {
+async function markReceiptServed(req, receiptId, collectedByName = 'Client') {
     const receipt = await Receipt.findOne(receiptServiceQuery(req, receiptId));
     if (!receipt) throw { status: 404, message: 'Receipt not found' };
     if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Serving status is not tracked for this older receipt' };
     if (receipt.serviceWorkflow.status === 'served') throw { status: 409, message: 'This receipt is already marked served' };
     if (String(receipt.soldBy) !== String(req.user._id) && String(receipt.serviceWorkflow.assignedTo || '') !== String(req.user._id)) throw { status: 403, message: 'Only the receipt creator or assigned employee can mark it served' };
     if (receipt.status !== 'finalized') throw { status: 409, message: 'Only a finalized receipt can be marked served' };
-    const requiresPickup = receipt.items.some(item => item.originWarehouse);
-    if (requiresPickup && receipt.pickupWorkflow?.status !== 'collected') throw { status: 409, message: 'Record the warehouse pickup before marking this receipt served' };
+    const pickupName = String(collectedByName || 'Client').trim().slice(0, 120) || 'Client';
+    receipt.pickupWorkflow.status = 'collected';
+    receipt.pickupWorkflow.collectedByName = pickupName;
+    receipt.pickupWorkflow.recordedBy = req.user._id;
+    receipt.pickupWorkflow.recordedByName = `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim();
+    receipt.pickupWorkflow.collectedAt = new Date();
     receipt.serviceWorkflow.status = 'served';
     receipt.serviceWorkflow.servedBy = req.user._id;
     receipt.serviceWorkflow.servedByName = `${req.user.firstName} ${req.user.lastName}`.trim();
@@ -280,6 +284,7 @@ async function recordReceiptPickup(req, receiptId, collectedByName) {
         : { _id: receiptId, company: req.user.company };
     const receipt = await Receipt.findOne(receiptQuery).select('company branch receiptId items pickupWorkflow serviceWorkflow');
     if (!receipt) throw { status: 404, message: 'Receipt not found' };
+    if (String(receipt.serviceWorkflow?.assignedTo || '') !== String(req.user._id)) throw { status: 403, message: 'Only the employee assigned to serve this receipt can record pickup' };
     if (!receipt.serviceWorkflow?.startedAt) throw { status: 409, message: 'Pickup tracking is not enabled for this older receipt' };
     if (receipt.pickupWorkflow?.status === 'collected') throw { status: 409, message: 'Pickup has already been recorded' };
     const warehouseIds = [...new Set(receipt.items.filter(item => item.originWarehouse).map(item => String(item.originWarehouse)))].map(id => new mongoose.Types.ObjectId(id));

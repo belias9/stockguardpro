@@ -8,7 +8,7 @@ class ReceiptServicePage {
     async render(container) {
         this.date = new Date().toISOString().slice(0, 10);
         const title = this.unservedOnly ? 'Unserved Receipts' : 'Receipt Serving';
-        container.innerHTML = `<div class="card"><div class="card-header"><h3><i class="fas fa-concierge-bell"></i> ${title}</h3><div class="form-group"><label for="receipt-service-date">Date</label><input id="receipt-service-date" type="date" value="${this.date}" onchange="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.load(this.value)"></div></div><div class="card-body"><p class="text-secondary">View receipts created on a date, assign a server when you created the receipt, and record service completion. Warehouse items must be picked up and the collector recorded first.</p><div id="receipt-service-list">${ui.loader()}</div></div></div>`;
+        container.innerHTML = `<div class="card"><div class="card-header"><h3><i class="fas fa-concierge-bell"></i> ${title}</h3><div class="form-group"><label for="receipt-service-date">Date</label><input id="receipt-service-date" type="date" value="${this.date}" onchange="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.load(this.value)"></div></div><div class="card-body"><p class="text-secondary">The receipt creator assigns or changes the server. The assigned server records the pickup person and marks the receipt served.</p><div id="receipt-service-list">${ui.loader()}</div></div></div>`;
         await this.load(this.date);
     }
 
@@ -30,7 +30,6 @@ class ReceiptServicePage {
         const items = (receipt.items || []).map(item => `<li>${utils.escapeHtml(item.itemName)} · ${Number(item.quantity || 0)} ${utils.escapeHtml(item.unit || '')}${item.originWarehouseName ? ` · ${utils.escapeHtml(item.originWarehouseName)}` : ''}</li>`).join('');
         const actions = [
             receipt.permissions?.canAssign ? `<button class="btn btn-secondary btn-sm" onclick="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.assign('${receipt._id}')"><i class="fas fa-user-plus"></i> Assign server</button>` : '',
-            receipt.permissions?.canRecordPickup ? `<button class="btn btn-secondary btn-sm" onclick="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.recordPickup('${receipt._id}')"><i class="fas fa-box"></i> Record pickup</button>` : '',
             receipt.permissions?.canMarkServed ? `<button class="btn btn-primary btn-sm" onclick="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.markServed('${receipt._id}')"><i class="fas fa-check"></i> Mark served</button>` : ''
         ].filter(Boolean).join(' ');
         const serviceLabel = workflow.status === 'untracked' ? 'Not tracked (older receipt)' : workflow.status === 'served' ? `Served by ${utils.escapeHtml(workflow.servedByName || 'employee')}` : workflow.assignedToName ? `Assigned to ${utils.escapeHtml(workflow.assignedToName)}` : 'Awaiting assignment';
@@ -77,13 +76,18 @@ class ReceiptServicePage {
     async markServed(receiptId) {
         const receipt = this.receipts.find(item => String(item._id) === String(receiptId));
         if (!receipt) return;
-        ui.confirm('Mark receipt served', `Confirm that ${receipt.receiptId} has been served?`, async () => {
-            try {
-                await receiptsApi.markServed(receiptId);
+        ui.showModal('Mark receipt served', `<p>Enter the person who picked up the receipt items.</p><div class="form-group"><label for="receipt-picker-name">Pickup person</label><input id="receipt-picker-name" maxlength="120" value="Client" required></div>`, `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="${this.unservedOnly ? 'pageUnservedReceipts' : 'pageReceiptService'}.confirmServed('${receiptId}')">Mark served</button>`);
+    }
+    async confirmServed(receiptId) {
+        const receipt = this.receipts.find(item => String(item._id) === String(receiptId));
+        if (!receipt) return;
+        const name = document.getElementById('receipt-picker-name')?.value.trim() || 'Client';
+        try {
+                await receiptsApi.markServed(receiptId, name);
+                ui.closeModal();
                 ui.showToast('success', 'Receipt served', `${receipt.receiptId} is now marked served.`);
                 await this.load();
-            } catch (error) { ui.showToast('error', 'Could not mark receipt served', error.message); }
-        });
+        } catch (error) { ui.showToast('error', 'Could not mark receipt served', error.message); }
     }
 }
 

@@ -107,7 +107,7 @@ const inventorySchema = new mongoose.Schema({
     locationType: { type: String, enum: ['warehouse', 'store'], default: 'warehouse', required: true, index: true },
     expiryDate: { type: Date, default: null, index: true },
     leadTimeDays: { type: Number, default: 0, min: 0, max: 3650 },
-    safetyStock: { type: Number, default: 0, min: 0 },
+    safetyStock: { type: Number, default: 20, min: 0 },
 
     // ============ Identity ============
     itemCode: {

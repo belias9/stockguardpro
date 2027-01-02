@@ -168,6 +168,7 @@
                     <div class="form-group" id="s-carton-price-field"><label>Purchase price per carton (optional)</label><input type="number" id="s-carton-price" min="0" step="0.01"></div>
                     <div class="form-group"><label>Cost per piece</label><input type="number" id="s-cost" step="0.01"></div>
                     ${(auth.user.role === 'employer' || auth.user.activeRoles?.includes('manager')) ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="s-price" min="0" step="0.01"></div>' : ''}
+                    <div class="form-group"><label>Safety stock (low-stock alert at)</label><input type="number" id="s-safety-stock" min="0" step="1" value="20"></div>
                 </div>
             </form>`;
         const footer = `<button class="btn btn-secondary" onclick="ui.closeModal()">Cancel</button><button class="btn btn-primary" onclick="pageStockOps.create()">Create</button>`;
@@ -197,6 +198,7 @@
                 cartonPrice: document.getElementById('s-carton-price').value === '' ? undefined : parseFloat(document.getElementById('s-carton-price').value),
                 unitCost: document.getElementById('s-mode').value === 'pieces' ? parseFloat(document.getElementById('s-cost').value) : undefined,
                 sellingPrice: parseFloat(document.getElementById('s-price')?.value) || 0,
+                safetyStock: Number(document.getElementById('s-safety-stock')?.value || 20),
                 images
             });
             ui.closeModal(); ui.showToast('success', 'Created', 'Item added'); this.load();

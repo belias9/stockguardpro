@@ -46,7 +46,7 @@ router.put('/:id/assign-server', [body('employeeId').isMongoId().withMessage('Ch
 });
 
 router.put('/:id/mark-served', async (req, res, next) => {
-    try { res.json({ success: true, ...(await receiptService.markReceiptServed(req, req.params.id)) }); }
+    try { res.json({ success: true, ...(await receiptService.markReceiptServed(req, req.params.id, req.body.collectedByName)) }); }
     catch (err) { if (err.status) return res.status(err.status).json({ success: false, error: err.message }); next(err); }
 });
 

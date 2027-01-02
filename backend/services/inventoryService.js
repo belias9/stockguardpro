@@ -267,14 +267,14 @@ async function createItem(req, data) {
         cartonPrice: data.cartonPrice !== undefined && data.cartonPrice !== '' ? parseFloat(data.cartonPrice) : null,
         sellingPrice: (req.user.role === 'employer' || req.user.activeRoles?.includes('manager')) ? (parseFloat(sellingPrice) || 0) : 0,
         minStockLevel: parseInt(minStockLevel) || 10,
-        reorderPoint: parseInt(reorderPoint) || 20,
+        reorderPoint: safetyStock === undefined || safetyStock === '' ? 20 : Math.max(0, Number(safetyStock) || 0),
         images: images || [],
         barcode: barcode || null,
         sku: sku ? sku.toUpperCase() : null,
         supplier: supplier || {},
         expiryDate: expiryDate ? new Date(expiryDate) : null,
         leadTimeDays: Number(leadTimeDays) || 0,
-        safetyStock: Number(safetyStock) || 0,
+        safetyStock: safetyStock === undefined || safetyStock === '' ? 20 : Math.max(0, Number(safetyStock) || 0),
         createdBy: req.user._id
     });
 
@@ -459,7 +459,10 @@ async function updateItem(req, id, data) {
     if (data.reorderPoint !== undefined) item.reorderPoint = parseInt(data.reorderPoint);
     if (data.expiryDate !== undefined) item.expiryDate = data.expiryDate ? new Date(data.expiryDate) : null;
     if (data.leadTimeDays !== undefined) item.leadTimeDays = Math.max(0, Number(data.leadTimeDays) || 0);
-    if (data.safetyStock !== undefined) item.safetyStock = Math.max(0, Number(data.safetyStock) || 0);
+    if (data.safetyStock !== undefined) {
+        item.safetyStock = Math.max(0, Number(data.safetyStock) || 0);
+        item.reorderPoint = item.safetyStock;
+    }
     if (data.images !== undefined) item.images = data.images;
     if (data.supplier !== undefined) item.supplier = data.supplier;
     if (data.barcode !== undefined) item.barcode = data.barcode || null;

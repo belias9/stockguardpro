@@ -124,7 +124,7 @@ class InventoryPage {
                 </div>
                 <div class="grid-3 gap-3"><div class="form-group hidden" id="i-qpc-field"><label>Pieces per carton *</label><input type="number" id="i-qpc" min="0.01" step="0.01"></div><div class="form-group hidden" id="i-carton-price-field"><label>Purchase price per carton *</label><input type="number" id="i-carton-price" min="0" step="0.01"></div><div class="form-group"><label>Cost per piece *</label><input type="number" id="i-cost" min="0" step="0.01"></div>
                     ${this.canSetPrice() ? '<div class="form-group"><label>Selling price per piece</label><input type="number" id="i-price" min="0" step="0.01"></div>' : ''}</div>
-                <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="0"></div><div class="form-group"><label>Safety stock</label><input type="number" id="i-safety-stock" min="0" value="0"></div></div>
+                <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="0"></div><div class="form-group"><label>Safety stock (low-stock alert at)</label><input type="number" id="i-safety-stock" min="0" value="20"></div></div>
                 <div class="form-group"><label>Take or choose item photo</label><input type="file" id="i-image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" capture="environment"><small>JPG/JPEG, PNG, or WebP; maximum 5 MB.</small></div>
             </form>
         `;
@@ -206,7 +206,7 @@ class InventoryPage {
                     ${this.canSetPrice() ? `<div class="form-group"><label>Selling Price</label><input type="number" id="i-price" value="${it.sellingPrice || 0}" min="0" step="0.01"></div>` : ''}
                 </div>
                 <div class="grid-2 gap-3"><div class="form-group"><label>Pieces per carton</label><input type="number" id="i-qpc" value="${it.quantityPerCarton || ''}" min="0.01" step="0.01"></div><div class="form-group"><label>Carton price</label><input type="number" id="i-carton-price" value="${it.cartonPrice ?? ''}" min="0" step="0.01"></div></div>
-                <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry" value="${it.expiryDate ? String(it.expiryDate).slice(0,10) : ''}"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="${it.leadTimeDays || 0}"></div><div class="form-group"><label>Safety stock</label><input type="number" id="i-safety-stock" min="0" value="${it.safetyStock || 0}"></div></div>
+                <div class="grid-3 gap-3"><div class="form-group"><label>Expiry date</label><input type="date" id="i-expiry" value="${it.expiryDate ? String(it.expiryDate).slice(0,10) : ''}"></div><div class="form-group"><label>Supplier lead time (days)</label><input type="number" id="i-lead-time" min="0" value="${it.leadTimeDays || 0}"></div><div class="form-group"><label>Safety stock (low-stock alert at)</label><input type="number" id="i-safety-stock" min="0" value="${it.safetyStock ?? 20}"></div></div>
             </form>
         `;
         const footer = `
